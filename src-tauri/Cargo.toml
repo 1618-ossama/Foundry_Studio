@@ -4,6 +4,8 @@ description = "Blockchain testing and simulation studio built on Foundry"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# What the GTK bindings ask for.
+rust-version = "1.92"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

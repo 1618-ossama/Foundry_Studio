@@ -129,7 +129,7 @@ fn tree(dir: &Path, root: &Path, depth: usize, all: bool) -> Vec<Entry> {
             Some(Entry { name, path, many, children })
         })
         .collect();
-    v.sort_by(|a, b| (a.children.is_none(), a.name.to_lowercase()).cmp(&(b.children.is_none(), b.name.to_lowercase())));
+    v.sort_by_key(|e| (e.children.is_none(), e.name.to_lowercase()));
     v
 }
 

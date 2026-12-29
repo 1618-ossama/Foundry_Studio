@@ -8,6 +8,8 @@ default-members = ["crates/core", "crates/devserver"]
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
+# The oldest that works. Clippy proposes nothing newer.
+rust-version = "1.85"
 
 [profile.release]
 strip = true

@@ -23,7 +23,8 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: ui/package-lock.json }
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
         with: { version: v1.11.0 }
-      - run: rustup component add clippy rustfmt
+      # The Rust that builds the AppImage, and not whatever the runner has: each release of Clippy finds something new.
+      - run: rustup default "$(sed -n 's/^ARG RUST_VERSION=//p' packaging/Containerfile)" && rustup component add clippy rustfmt
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev z3
       - run: npm --prefix ui ci
       # The shell embeds ui/dist, so it does not compile until that exists.

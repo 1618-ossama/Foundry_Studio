@@ -15,5 +15,7 @@ run unit       npm --prefix ui test
 rc=0
 report() { if [ "$2" = 0 ]; then echo "ok   $1"; grep -h SKIPPED "$logs/$1" | sed "s/^/     /"; else rc=1; echo "FAIL $1"; tail -200 "$logs/$1"; fi; }
 for name in "${!jobs[@]}"; do wait "${jobs[$name]}"; report "$name" $?; done
-npm --prefix ui run e2e > "$logs/browser" 2>&1; report browser $?
+# The longest part, so each suite is reported as it ends.
+npm --prefix ui run e2e 2>&1 | tee "$logs/browser" | grep --line-buffered -E '^(ok|FAIL) '
+report browser "${PIPESTATUS[0]}"
 exit $rc
