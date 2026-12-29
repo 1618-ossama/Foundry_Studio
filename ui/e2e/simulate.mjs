@@ -1,6 +1,6 @@
 // Node control (including forks and hardforks) and the DeFi lab, checked against the arithmetic.
 import { spawn } from 'node:child_process'
-import { assert, flat, serve, step, until, withStudio } from './harness.mjs'
+import { assert, becomes, flat, serve, step, until, withStudio } from './harness.mjs'
 
 const num = (s) => Number(s.replace(/,/g, ''))
 const E = 10n ** 18n
@@ -101,7 +101,7 @@ async function nodeControl({ page, rpc, open, inPage, app }) {
   await until(async () => (await chain('eth_blockNumber')) === saved && BigInt(await chain('eth_getBalance', DEAD, 'latest')) > 6n * E && BigInt(await chain('eth_getBalance', BEEF, 'latest')) === 0n, 'the scenario')
   await n.getByRole('button', { name: /Delete scenario/ }).click()
   await n.getByTestId('scenario').waitFor({ state: 'detached' })
-  assert.equal(await rpc('store.get', { key: 'scenario-with-dead-7' }), null)
+  await becomes(() => rpc('store.get', { key: 'scenario-with-dead-7' }), null, 'the scenario deleted')
   step('whole-chain scenarios')
 
   // A fork of another local chain: same mechanism as a public one, without the network.

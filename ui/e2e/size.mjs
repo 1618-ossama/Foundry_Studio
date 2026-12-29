@@ -17,6 +17,7 @@ await withStudio(async ({ page, rpc, open, project, node, inPage, shot }) => {
   assert.deepEqual(await select.locator('option').allInnerTexts(), ['90 %', '100 %', '110 %', '125 %', '150 %', '175 %'])
   await select.selectOption('175')
   await size(175, 'from the setting')
+  await until(async () => (await rpc('store.get', { key: 'settings' })).textSize === 175, 'the size to be saved')
   assert.equal((await rpc('store.get', { key: 'settings' })).docsFollow, false)
   step('the setting changes the size and is kept with the other settings')
 

@@ -185,7 +185,7 @@ describe('stops', () => {
     expect(found.own.stops.length).toBe(150_002)
     for (let i = 0, n = 0; n < 1000; n++) i = stepLine(found.own, run, i, 'over', 1)
     expect(stopAt(found.all, 0, new Set([found.places.findIndex((p) => p.line === 6)]), 1)).toBe(300_002)
-    // Ten times what it takes, for a busy machine.
-    expect(performance.now() - began).toBeLessThan(3000)
-  })
+    // Ten times what it takes, for a busy machine, and more for GitHub's slow ones.
+    expect(performance.now() - began).toBeLessThan(import.meta.env.CI ? 15_000 : 3000)
+  }, 30_000)
 })

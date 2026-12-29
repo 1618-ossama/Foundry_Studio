@@ -1,6 +1,6 @@
 // The Locks panel: every way of every condition, against a real node. Needs Bitcoin Core: installed, or in
 // the folder $BITCOIN_BIN.
-import { assert, step, until, withStudio } from './harness.mjs'
+import { assert, becomes, step, until, withStudio } from './harness.mjs'
 
 await withStudio(async ({ page, open, rpc, shot }) => {
   if (process.env.BITCOIN_BIN) await rpc('store.set', { key: 'settings', value: { bitcoinDir: process.env.BITCOIN_BIN } })
@@ -209,7 +209,7 @@ await withStudio(async ({ page, open, rpc, shot }) => {
   await bitcoin.getByText('Newest block').waitFor({ timeout: 40_000 })
   await open('btc-locks')
   await p.getByRole('button', { name: 'Create the coin' }).waitFor()
-  assert.deepEqual((await rpc('store.get', { key: 'btc-locks' })).coins, {})
+  await becomes(async () => (await rpc('store.get', { key: 'btc-locks' })).coins, {}, 'no coins kept')
   await open('bitcoin')
   await bitcoin.getByRole('button', { name: 'Stop' }).click()
   await bitcoin.getByRole('button', { name: 'Start a new chain' }).waitFor()

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { assert, flat, step, until, withStudio } from './harness.mjs'
+import { assert, becomes, flat, step, until, withStudio } from './harness.mjs'
 
 const idle = async (a) => {
   await a.locator('.aud-table').waitFor({ timeout: 60_000 })
@@ -19,7 +19,7 @@ async function whole({ page, open, project, inPage, shot }) {
   const tab = (name) => a.getByRole('tab', { name: new RegExp(`^${name}`) }).click()
   await a.getByRole('button', { name: 'Start an audit' }).click()
   await idle(a)
-  assert.equal(saved().title, 'security-lab')
+  await becomes(() => saved().title, 'security-lab', 'the audit file')
 
   // Nine contracts; the interface IBank has no code.
   assert.equal(await a.locator('.aud-table tbody tr').count(), 9)
@@ -178,7 +178,7 @@ async function shared({ page, open, project, rpc, inPage, shot }) {
   await until(async () => (await stat('Medium')) === 2, 'one risk less')
   await s.getByRole('tab', { name: /^Not a flaw/ }).click()
   assert.match(await flat(s.locator('.sec-find')), /divide-before-multiply.*F-02.*Not a flaw/)
-  assert.deepEqual(saved().map((i) => [i.id, i.status, i.origin]), [['F-01', 'open', 'forge lint: tx-origin'], ['F-02', 'rejected', 'forge lint: divide-before-multiply']])
+  await becomes(() => saved().map((i) => [i.id, i.status, i.origin]), [['F-01', 'open', 'forge lint: tx-origin'], ['F-02', 'rejected', 'forge lint: divide-before-multiply']], 'both decisions in the file')
   // … and from the audit, where the next one comes up.
   await open('audit')
   await left.nth(1).click()

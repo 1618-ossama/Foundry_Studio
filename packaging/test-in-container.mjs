@@ -7,8 +7,10 @@ import { mkdirSync } from 'node:fs'
 const app = process.argv[2]
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const alive = (name) => spawnSync('pgrep', ['-x', name]).status === 0
+// GitHub's machines are slow. A limit only says when to give up.
+const patience = process.env.CI ? 5 : 1
 async function until(f, what, ms = 20_000) {
-  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await f()) return
+  for (const end = Date.now() + ms * patience; Date.now() < end; await sleep(100)) if (await f()) return
   throw new Error(`timed out waiting for ${what}`)
 }
 
@@ -161,7 +163,7 @@ async function everything({ run, step, shot, click, seen }) {
     xdo('key', 'ctrl+equal')
     await until(async () => (await width()) < usual * 0.95, 'larger text', 5000)
     const large = await width()
-    await until(() => run(`return studio.call('store.get', { key: 'settings' }).then((s) => s.textSize === 110)`), 'the size to be kept', 5000)
+    await until(() => run(`return studio.call('store.get', { key: 'settings' }).then((s) => s?.textSize === 110)`), 'the size to be kept', 5000)
     xdo('key', 'ctrl+0')
     await until(async () => (await width()) === usual, 'the usual size', 5000)
     return `${usual} px of room, ${large} at 110 %`

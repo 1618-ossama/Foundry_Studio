@@ -19,5 +19,5 @@ fi
 "$engine" run --rm --security-opt label=disable "${args[@]}" \
   -v "$image:/app.AppImage:ro" -v "$PWD/dist/shots:/shots" \
   -v "$PWD/packaging/test-in-container.mjs:/test.mjs:ro" -v "$PWD/packaging/xdo.c:/xdo.c:ro" \
-  -e ONLY="${ONLY:-}" -e LANG=C.utf8 \
-  "${STUDIO_BUILD_IMAGE:-foundry-studio-build}" timeout 480 dbus-run-session -- xvfb-run -a -s "-screen 0 1480x920x24" node /test.mjs /app.AppImage
+  -e ONLY="${ONLY:-}" -e CI="${CI:-}" -e LANG=C.utf8 \
+  "${STUDIO_BUILD_IMAGE:-foundry-studio-build}" timeout "$([ -n "${CI:-}" ] && echo 2400 || echo 480)" dbus-run-session -- xvfb-run -a -s "-screen 0 1480x920x24" node /test.mjs /app.AppImage

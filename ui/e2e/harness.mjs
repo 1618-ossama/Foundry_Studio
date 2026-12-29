@@ -1,5 +1,6 @@
 // Runs the real UI in Chromium against the real backend (dev bridge + Foundry), fully isolated:
 // random ports, temporary data directory, temporary project.
+import { isDeepStrictEqual } from 'node:util'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -26,6 +27,11 @@ export async function until(f, what, ms = 15_000) {
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}${problem}`)
     await sleep(80)
   }
+}
+/** What is saved follows what is shown a moment later. `read` has to become `wanted`. */
+export async function becomes(read, wanted, what) {
+  await until(async () => isDeepStrictEqual(await read(), wanted), what).catch(() => {})
+  assert.deepEqual(await read(), wanted, what)
 }
 /** Text of an element on one line. */
 export const flat = async (locator) => (await locator.innerText()).replace(/\s*\n+\s*/g, ' | ')

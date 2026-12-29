@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { assert, flat, step, until, withStudio } from './harness.mjs'
+import { assert, becomes, flat, step, until, withStudio } from './harness.mjs'
 
 const BROKEN = `// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
@@ -150,7 +150,7 @@ async function gas({ page, rpc, open, project }) {
   await p.getByLabel('Name for the current measurement').fill('before')
   await p.getByRole('button', { name: 'Save as baseline' }).click()
   await p.getByText(/No change in any of \d+ values/).waitFor()
-  assert.equal((await rpc('store.get', { key: 'gas-evm-lab' })).baselines.length, 1)
+  await becomes(async () => (await rpc('store.get', { key: 'gas-evm-lab' }))?.baselines.length, 1, 'the baseline saved')
   await p.getByRole('button', { name: 'Delete baseline before' }).click()
   await p.getByText('No baselines saved for this project.').waitFor()
   await p.getByRole('button', { name: 'Run both and compare' }).click()
