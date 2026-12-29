@@ -8,6 +8,8 @@
 
 The workflow runs only on version tags, so pull requests and forks never see the secrets. Create a GitHub environment called `release` with required reviewers, keep the secrets in it, and restrict who may push `v*` tags.
 
+The repository names its objects with SHA-256, not SHA-1. Git reads it from version 2.29 on, and workflows need `actions/checkout` 6.0.3 or later.
+
 | Setting | Kind | Effect when absent |
 |---|---|---|
 | `GPG_PRIVATE_KEY` (ASCII armored) | Secret | The release is unsigned, with a warning |
