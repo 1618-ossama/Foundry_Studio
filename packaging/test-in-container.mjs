@@ -24,7 +24,7 @@ const driver = spawn('WebKitWebDriver', ['--port=4444'], {
   env: { ...process.env, TAURI_AUTOMATION: 'true', TAURI_WEBVIEW_AUTOMATION: 'true' },
 })
 const wd = async (method, path, body) => {
-  const r = await fetch(`http://127.0.0.1:4444${path}`, { method, body: body && JSON.stringify(body), signal: AbortSignal.timeout(70_000) })
+  const r = await fetch(`http://127.0.0.1:4444${path}`, { method, body: body && JSON.stringify(body), signal: AbortSignal.timeout(70_000 * patience) })
   const { value } = await r.json()
   if (value?.error) throw new Error(`${value.error}: ${value.message}`)
   return value
@@ -34,10 +34,10 @@ async function session(f) {
   const caps = { alwaysMatch: { 'webkitgtk:browserOptions': { binary: app, args: [] } } }
   const { sessionId } = await wd('POST', '/session', { capabilities: caps })
   const s = `/session/${sessionId}`
-  await wd('POST', `${s}/timeouts`, { script: 60_000 })
+  await wd('POST', `${s}/timeouts`, { script: 60_000 * patience })
   const run = async (body) => {
     const r = await wd('POST', `${s}/execute/async`, {
-      script: `const done = arguments[0]; (async () => { ${body} })().then((v) => done({ ok: v ?? null }), (e) => done({ err: String(e?.message ?? e) }))`,
+      script: `const done = arguments[0]; (async () => { const patience = ${patience}; ${body} })().then((v) => done({ ok: v ?? null }), (e) => done({ err: String(e?.message ?? e) }))`,
       args: [],
     })
     if (r.err) throw new Error(r.err)
@@ -95,7 +95,7 @@ async function everything({ run, step, shot, click, seen }) {
     if (!n.total || n.killed + n.survived !== n.total || !m.lines) throw new Error(JSON.stringify(m).slice(0, 400))
     return [n.killed + ' of ' + n.total + ' caught', 'solvers: ' + ((await studio.call('symbolic.solvers')).map((s) => s.name).join() || 'none')]`)
   await step('audit', `
-    const has = async (what, text) => { const t = performance.now(), el = () => document.querySelector('[data-panel=audit]'); while (!el()?.innerText.includes(text)) { if (performance.now() - t > 40000) throw new Error('no ' + what + ': ' + el()?.innerText.slice(0, 300)); await new Promise((r) => setTimeout(r, 100)) } return el() }
+    const has = async (what, text) => { const t = performance.now(), el = () => document.querySelector('[data-panel=audit]'); while (!el()?.innerText.includes(text)) { if (performance.now() - t > 40000 * patience) throw new Error('no ' + what + ': ' + el()?.innerText.slice(0, 300)); await new Promise((r) => setTimeout(r, 100)) } return el() }
     const press = (el, text) => [...el.querySelectorAll('button')].find((b) => b.innerText.trim() === text).click()
     studio.openPanel('audit'); press(await has('start', 'Start an audit'), 'Start an audit')
     press(await has('scope', 'Select all'), 'Select all'); await has('evidence', 'Reads the contracts')
@@ -105,7 +105,7 @@ async function everything({ run, step, shot, click, seen }) {
   await step('foundations', `
     studio.openPanel('learn')
     const el = () => document.querySelector('[data-panel=learn]'), t = performance.now()
-    const has = async (text) => { while (!el()?.innerText.includes(text)) { if (performance.now() - t > 10000) throw new Error('no ' + text + ': ' + el()?.innerText.slice(0, 300)); await new Promise((r) => setTimeout(r, 50)) } }
+    const has = async (text) => { while (!el()?.innerText.includes(text)) { if (performance.now() - t > 10000 * patience) throw new Error('no ' + text + ': ' + el()?.innerText.slice(0, 300)); await new Promise((r) => setTimeout(r, 50)) } }
     const press = (text) => [...el().querySelectorAll('button')].find((b) => b.innerText.trim().startsWith(text)).click()
     await has('Seed phrases'); press('Seed phrases'); await has('Make a phrase'); press('Make a phrase'); await has('128 of 2,048')
     press('Hashes'); await has('Hash both'); press('Hash both'); await has('131 of 256')
@@ -137,13 +137,13 @@ async function everything({ run, step, shot, click, seen }) {
     await studio.call('project.write', { path: 'test/Loop.t.sol', content: 'pragma solidity ^0.8.20;\\nimport {Test} from "forge-std/Test.sol";\\ncontract LoopTest is Test {\\n function test_L() public { uint256 s; for (uint256 i; i < 12000; i++) s += i;\\n assertEq(s, 1);\\n }\\n}\\n' })
     const t = performance.now(), panel = () => document.querySelector('[data-panel=debugger]')?.innerText ?? ''
     studio.debug({ kind: 'test', name: 'test_L()', labels: {}, opts: { matchContract: '^LoopTest$', matchTest: '^test_L' } })
-    while (!panel().includes('Loop.t.sol:5')) { if (performance.now() - t > 25000) throw new Error(panel().slice(0, 400)); await new Promise((r) => setTimeout(r, 50)) }
+    while (!panel().includes('Loop.t.sol:5')) { if (performance.now() - t > 25000 * patience) throw new Error(panel().slice(0, 400)); await new Promise((r) => setTimeout(r, 50)) }
     if (!/assertion failed: 71994000 != 1/.test(panel()) || !/steps are left out/.test(panel())) throw new Error(panel().slice(0, 400))
     return Math.round(performance.now() - t) + ' ms for 420,000 steps'`)
   // Foundry runs that test a second time, and is asked for the values on its standard input.
   await step('variables by name', `
     const t = performance.now(), seen = () => document.querySelector('.dbg-vars')?.innerText ?? ''
-    while (!/\\b71994000\\b/.test(seen())) { if (performance.now() - t > 30000) throw new Error(document.querySelector('.dbg-state')?.innerText.slice(0, 500)); await new Promise((r) => setTimeout(r, 50)) }
+    while (!/\\b71994000\\b/.test(seen())) { if (performance.now() - t > 30000 * patience) throw new Error(document.querySelector('.dbg-state')?.innerText.slice(0, 500)); await new Promise((r) => setTimeout(r, 50)) }
     return seen().match(/Local, in \\w+/)?.[0] + ', s = 71994000'`)
   // Pressed as on a keyboard: GTK or the page's own menus could keep them for themselves.
   await step('keys of the debugger', async () => {
@@ -203,7 +203,7 @@ async function everything({ run, step, shot, click, seen }) {
     const { contractAddress: to } = await mined({ from, data: studio.labContract('SumNaive').bytecode })
     const word = (n) => n.toString(16).padStart(64, '0'), n = 400
     const { transactionHash: hash } = await mined({ from, to, data: '0x10b0b5d5' + word(32) + word(n) + Array.from({ length: n }, (_, i) => word(i)).join('') })
-    const shown = async (text, t = performance.now()) => { while (!document.querySelector('.dbg-summary')?.innerText.includes(text)) { if (performance.now() - t > 20000) throw new Error('no ' + text + ': ' + document.querySelector('[data-panel=debugger]').innerText.slice(0, 300)); await new Promise((r) => setTimeout(r, 50)) } return Math.round(performance.now() - t) + ' ms' }
+    const shown = async (text, t = performance.now()) => { while (!document.querySelector('.dbg-summary')?.innerText.includes(text)) { if (performance.now() - t > 20000 * patience) throw new Error('no ' + text + ': ' + document.querySelector('[data-panel=debugger]').innerText.slice(0, 300)); await new Promise((r) => setTimeout(r, 50)) } return Math.round(performance.now() - t) + ' ms' }
     studio.debug({ kind: 'tx', hash }); const a = await shown('Too large to record memory')
     studio.debug({ kind: 'code', asm: 'loop: @loop JUMP' }); return [a, await shown('out of gas')]`)
   await step('stays responsive', `const t = performance.now(); for (let i = 0; i < 30; i++) await new Promise(requestAnimationFrame); const ms = Math.round(performance.now() - t); if (ms > 3000) throw new Error('30 frames took ' + ms + ' ms'); return ms + ' ms for 30 frames'`)

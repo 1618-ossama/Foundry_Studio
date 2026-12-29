@@ -47,14 +47,16 @@ ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:/usr/bin:/
 RUN curl -fsSL -o /foundry.tar.gz https://github.com/foundry-rs/foundry/archive/${FOUNDRY_COMMIT}.tar.gz \
   && echo "${FOUNDRY_SOURCE_SHA256}  /foundry.tar.gz" | sha256sum -c - \
   && mkdir /foundry && tar -xzf /foundry.tar.gz -C /foundry --strip-components=1
-# Foundry's release adds jemalloc everywhere but on aarch64 Linux.
-RUN features=${FOUNDRY_FEATURES} && { [ "$(uname -m)" != x86_64 ] || features=$features,jemalloc; } \
-  && cargo metadata --format-version 1 --locked --manifest-path /foundry/Cargo.toml \
-       --filter-platform "$(uname -m)-unknown-linux-gnu" --no-default-features --features "$features" > /metadata.json
 ARG FOUNDRY_VERSION=v1.11.0
 COPY crates.py /crates.py
-RUN python3 -I /crates.py --source /foundry --metadata /metadata.json --out /foundry-crates.json \
-      --version ${FOUNDRY_VERSION} --commit ${FOUNDRY_COMMIT} --sha256 ${FOUNDRY_SOURCE_SHA256} forge cast anvil chisel
+# Foundry's release adds jemalloc everywhere but on aarch64 Linux. What Cargo downloads for this is 2.7 GB, and
+# goes in the same step: as a layer it takes that much several times over, which GitHub's machines do not have.
+RUN features=${FOUNDRY_FEATURES} && { [ "$(uname -m)" != x86_64 ] || features=$features,jemalloc; } \
+  && cargo metadata --format-version 1 --locked --manifest-path /foundry/Cargo.toml \
+       --filter-platform "$(uname -m)-unknown-linux-gnu" --no-default-features --features "$features" > /metadata.json \
+  && python3 -I /crates.py --source /foundry --metadata /metadata.json --out /foundry-crates.json \
+      --version ${FOUNDRY_VERSION} --commit ${FOUNDRY_COMMIT} --sha256 ${FOUNDRY_SOURCE_SHA256} forge cast anvil chisel \
+  && rm -rf /opt/cargo/registry /opt/cargo/git /metadata.json
 
 FROM fetch AS foundry-slim
 RUN echo '{}' > /foundry-crates.json

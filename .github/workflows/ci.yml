@@ -26,6 +26,7 @@ jobs:
   appimage:
     needs: [check, browser]
     strategy:
+      fail-fast: false
       matrix: { flavor: ['', '--with-foundry'] }
     runs-on: ubuntu-24.04
     steps:
