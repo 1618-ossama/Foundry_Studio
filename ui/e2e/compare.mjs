@@ -2,7 +2,7 @@
 // Also storage lookups by string and bytes mapping keys, checked against cast.
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { assert, flat, step, until, withStudio } from './harness.mjs'
+import { assert, fits, flat, step, until, withStudio } from './harness.mjs'
 
 const SOURCE = `// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
@@ -247,7 +247,7 @@ async function transactions(studio) {
 
   await page.setViewportSize({ width: 700, height: 900 })
   await shot('compare-narrow')
-  assert.ok(await inPage(() => document.documentElement.scrollWidth <= 700), 'no horizontal page scroll')
+  await fits(page.locator('html'), 'the page at 700 px')
   await c.locator('.cmp-steps').evaluate((e) => e.scrollTo(0, 10_000))
   await shot('compare-narrow-panes')
   await page.setViewportSize({ width: 1480, height: 920 })

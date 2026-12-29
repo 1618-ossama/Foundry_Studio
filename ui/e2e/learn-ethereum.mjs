@@ -1,7 +1,7 @@
 // The "Ethereum in depth" lessons, step by step. Expected values are worked out here, with cast or by
 // hand, never read from the app.
 import { execFileSync } from 'node:child_process'
-import { assert, flat, step, until, withStudio } from './harness.mjs'
+import { assert, fits, flat, step, until, withStudio } from './harness.mjs'
 
 const cast = (...args) => execFileSync('cast', args, { encoding: 'utf8' }).trim()
 
@@ -206,8 +206,7 @@ await withStudio(async ({ page, rpc, open, node, shot }) => {
     await panel.locator('.learn-picker select').selectOption({ value: lesson })
     await panel.locator('.learn-steps button').nth(i).click()
     for (const b of buttons) await press(b)
-    const wide = await panel.locator('.learn-main').evaluate((e) => e.scrollWidth - e.clientWidth)
-    assert.ok(wide <= 1, `${lesson}/${i} is ${wide}px too wide`)
+    await fits(panel.locator('.learn-main'), `${lesson}/${i}`)
     await shot(`eth-narrow-${lesson}-${i}`)
   }
   await narrow('rlp', 1, ['Send and encode'])

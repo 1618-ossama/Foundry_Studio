@@ -1,5 +1,5 @@
 // Runs every step of the "Accounts and rollups" lessons, and checks what the chain itself says.
-import { assert, step, until, withStudio } from './harness.mjs'
+import { assert, fits, step, until, withStudio } from './harness.mjs'
 
 const ETH = 10n ** 18n
 
@@ -208,10 +208,9 @@ await withStudio(async ({ page, rpc, open, node, inPage, shot }) => {
     await panel.locator('select').first().selectOption({ label: await panel.locator('select option', { hasText: lesson }).innerText() })
     await panel.locator('.learn-steps button').nth(i).click()
     if (i === 2 && lesson.startsWith('A small')) { await press('Post a batch with a false root'); await press('Recompute it yourself') } else await press('Try three payments of 0.4 ETH')
-    const over = await panel.locator('.learn-main').evaluate((e) => e.scrollWidth - e.clientWidth)
     await panel.locator('.acc-log').first().scrollIntoViewIfNeeded()
     await shot(`narrow-${lesson.split(' ')[0]}`)
-    assert.ok(over <= 1, `${lesson}: ${over}px too wide at this width`)
+    await fits(panel.locator('.learn-main'), lesson)
   }
   step('narrow panel')
 })

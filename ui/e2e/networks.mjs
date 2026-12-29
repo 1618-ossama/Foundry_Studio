@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assert, flat, sleep, step, until, withStudio } from './harness.mjs'
+import { assert, fits, flat, sleep, step, until, withStudio } from './harness.mjs'
 
 /** Anvils started with exactly this chain id. */
 const anvils = (chainId) => {
@@ -124,7 +124,7 @@ async function bridge({ page, rpc, open, shot }) {
 
   await page.setViewportSize({ width: 700, height: 920 })
   await shot('networks-narrow')
-  assert.ok(await n.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), 'no sideways scroll')
+  await fits(n, 'networks at 700 px')
   await page.setViewportSize({ width: 1480, height: 920 })
 
   await press('Stop Chain B')

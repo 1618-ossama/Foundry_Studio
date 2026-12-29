@@ -33,6 +33,12 @@ export async function becomes(read, wanted, what) {
   await until(async () => isDeepStrictEqual(await read(), wanted), what).catch(() => {})
   assert.deepEqual(await read(), wanted, what)
 }
+/** Nothing is wider than `locator` has room for, once charts and the like have followed a new size. */
+export async function fits(locator, what) {
+  const over = () => locator.evaluate((e) => e.scrollWidth - e.clientWidth)
+  await until(async () => (await over()) <= 1, what).catch(() => {})
+  assert.ok((await over()) <= 1, `${what}: ${await over()} px too wide`)
+}
 /** Text of an element on one line. */
 export const flat = async (locator) => (await locator.innerText()).replace(/\s*\n+\s*/g, ' | ')
 export const step = (name) => console.log('ok  ', name)

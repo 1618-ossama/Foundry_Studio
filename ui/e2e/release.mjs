@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assert, step, withStudio } from './harness.mjs'
+import { assert, fits, step, withStudio } from './harness.mjs'
 
 const appdir = mkdtempSync(join(tmpdir(), 'studio-appdir-'))
 const doc = join(appdir, 'usr/share/doc/foundry-studio')
@@ -20,7 +20,7 @@ try {
       const dialog = await open_notices(open, page)
       assert.match(await dialog.innerText(), /webkit2gtk 2\.50 — LGPL-2 \[T1\]/)
       // Long lines wrap: the dialog scrolls down, never sideways.
-      assert.equal(await dialog.locator('.modal-body').evaluate((e) => e.scrollWidth <= e.clientWidth), true)
+      await fits(dialog.locator('.modal-body'), `the notices at ${width} px`)
       await shot(`release-notices-${width}`)
       await page.keyboard.press('Escape')
       await dialog.waitFor({ state: 'detached' })

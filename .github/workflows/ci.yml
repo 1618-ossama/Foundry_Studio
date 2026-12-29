@@ -1,5 +1,7 @@
 name: CI
-on: [push, pull_request]
+on:
+  push: { branches: ['**'] } # not tags: release.yml has the same checks
+  pull_request:
 permissions:
   contents: read
 jobs:

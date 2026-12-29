@@ -1,6 +1,6 @@
 // The Locks panel: every way of every condition, against a real node. Needs Bitcoin Core: installed, or in
 // the folder $BITCOIN_BIN.
-import { assert, becomes, step, until, withStudio } from './harness.mjs'
+import { assert, becomes, fits, step, until, withStudio } from './harness.mjs'
 
 await withStudio(async ({ page, open, rpc, shot }) => {
   if (process.env.BITCOIN_BIN) await rpc('store.set', { key: 'settings', value: { bitcoinDir: process.env.BITCOIN_BIN } })
@@ -198,7 +198,7 @@ await withStudio(async ({ page, open, rpc, shot }) => {
     await page.setViewportSize({ width: viewport, height: 1000 })
     await until(() => p.evaluate((e, [a, b]) => e.clientWidth >= a && e.clientWidth <= b, [least, most]), `a panel ${least} to ${most} px wide`)
     await shot(`locks-${least}`)
-    assert.ok(await p.locator('.locks').evaluate((e) => e.parentElement.scrollWidth <= e.parentElement.clientWidth), `no sideways scrolling at ${least}`)
+    await fits(p.locator('.locks').locator('..'), `locks at ${least} px`)
   }
   await p.locator('.locks h2').scrollIntoViewIfNeeded()
   await shot('locks-top')

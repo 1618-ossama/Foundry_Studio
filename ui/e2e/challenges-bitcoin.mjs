@@ -1,6 +1,6 @@
 // The challenges about Bitcoin scripts: spending the coin, fixing the script, stepping through both,
 // time locks, hints, the solution and starting over. Needs neither Foundry nor Bitcoin Core.
-import { assert, flat, step, until, withStudio } from './harness.mjs'
+import { assert, fits, flat, step, until, withStudio } from './harness.mjs'
 
 // Written here, not read from the challenge: what a player would work out.
 const COURIER_FIX = `OP_IF
@@ -121,8 +121,7 @@ await withStudio(async ({ page, open, rpc, shot }) => {
 
   await page.setViewportSize({ width: 760, height: 900 })
   await open('challenges')
-  const wide = await c.locator('.learn-main').evaluate((e) => e.scrollWidth - e.clientWidth)
-  assert.ok(wide <= 1, `sideways scrolling by ${wide} px`)
+  await fits(c.locator('.learn-main'), 'the script challenge')
   await shot('script-narrow')
   step('fits a narrow window')
 })

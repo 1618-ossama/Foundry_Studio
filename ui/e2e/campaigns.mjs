@@ -1,7 +1,7 @@
 // Fuzz and invariant campaigns with a corpus, and symbolic invariants. Expected values are worked out
 // in the comments.
 import { existsSync, writeFileSync } from 'node:fs'
-import { assert, flat, step, until, withStudio } from './harness.mjs'
+import { assert, fits, flat, step, until, withStudio } from './harness.mjs'
 
 // Only `inc` moves the counter, so the shortest sequence that breaks `invariant_Under3` is three of
 // them. `invariant_Never` cannot break, which keeps the campaign running until its time is up.
@@ -140,7 +140,7 @@ async function campaigns({ page, project, inPage, open, shot }) {
   await shorter.getByRole('status').waitFor({ timeout: 30_000 })
   await shot('campaign-corpus')
   await page.setViewportSize({ width: 700, height: 920 })
-  assert.ok(await p.locator('.cmp').evaluate((e) => e.scrollWidth <= e.clientWidth), 'no sideways scroll at 700 px')
+  await fits(p.locator('.cmp'), 'campaigns at 700 px')
   await p.locator('.cmp').evaluate((e) => e.scrollTo(0, 0))
   await shot('campaign-narrow')
   await page.setViewportSize({ width: 1480, height: 920 })

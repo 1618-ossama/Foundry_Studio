@@ -1,6 +1,6 @@
 // The four extra DeFi models (flash loan, vault, concentrated liquidity, stable swap), each checked
 // against formulas worked out here, from the textbook rather than from the app or the contracts.
-import { assert, step, until, withStudio } from './harness.mjs'
+import { assert, fits, step, until, withStudio } from './harness.mjs'
 
 const num = (s) => Number(s.replace(/,/g, ''))
 const close = (a, b, tolerance, what) => assert.ok(Math.abs(a - b) <= tolerance, `${what}: ${a} is not ${b}`)
@@ -26,7 +26,7 @@ async function models({ page, rpc, open, inPage, shot }) {
     await page.setViewportSize({ width: 700, height: 1700 })
     await shot(`${name}-narrow`)
     // No horizontal page scroll at a narrow width.
-    assert.equal(await inPage(() => document.documentElement.scrollWidth <= window.innerWidth), true, `${name} scrolls sideways`)
+    await fits(page.locator('html'), name)
     await page.setViewportSize({ width: 1480, height: 920 })
   }
   await d.getByRole('button', { name: 'Set up lab' }).click()
