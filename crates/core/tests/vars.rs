@@ -263,15 +263,28 @@ fn a_session_ends_when_it_is_stopped_replaced_or_the_project_closed() {
         let (other, wanted) = (s.clone(), opts(id));
         let starting = std::thread::spawn(move || other.call("vars.start", wanted));
         std::thread::sleep(Duration::from_millis(2 * n));
+        let early = starting.is_finished();
+        let cancelled = |r: studio_core::Result<Value>| match r {
+            Ok(_) => false,
+            Err(e) if e.kind() == "cancelled" => true,
+            Err(e) => panic!("round {n}: {e}"),
+        };
         match n % 3 {
-            0 => drop(s.call("vars.stop", json!({ "id": id })).unwrap()),
-            1 => drop(s.call("project.open", json!({ "path": dir.path().join("p") })).unwrap()),
-            _ => drop(s.call("vars.start", opts(id + 1)).unwrap()),
+            0 => {
+                s.call("vars.stop", json!({ "id": id })).unwrap();
+                assert!(cancelled(starting.join().unwrap()) || early, "round {n}: it was stopped before it was open");
+            }
+            1 => {
+                // Opened before the start has even begun, it ends nothing.
+                s.call("project.open", json!({ "path": dir.path().join("p") })).unwrap();
+                cancelled(starting.join().unwrap());
+            }
+            _ => {
+                // The later one has the turn. Which of them that is, is up to the machine.
+                let second = cancelled(s.call("vars.start", opts(id + 1)));
+                assert!(!(cancelled(starting.join().unwrap()) && second), "round {n}: one of them is open");
+            }
         }
-        let ended = starting.join().unwrap();
-        // Whoever was a little later than the other has the turn, and one of them has it.
-        let kept = n % 3 != 0 && ended.is_ok();
-        assert!(kept || ended.is_err_and(|e| e.kind() == "cancelled") || n % 3 == 2, "round {n}");
         s.call("vars.stop", json!({ "id": id })).unwrap();
         s.call("vars.stop", json!({ "id": id + 1 })).unwrap();
         gone();

@@ -10,9 +10,11 @@ import { chromium } from 'playwright'
 
 export { assert }
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+/** GitHub's machines have two slow cores for what takes 24 here. A limit only says when to give up. */
+const patience = Number(process.env.PATIENCE ?? (process.env.CI ? 5 : 1))
 /** Polls until `f` returns something truthy, and returns it. */
 export async function until(f, what, ms = 15_000) {
-  const end = Date.now() + ms
+  const end = Date.now() + ms * patience
   for (;;) {
     let problem = ''
     try {
@@ -79,7 +81,7 @@ export async function withStudio(f, { width = 1480, height = 920, env: extraEnv 
     const web = await serve((port) => run(join(ui, 'node_modules/.bin/vite'), ['--logLevel', 'silent', '--bypass-lock'], { UI_PORT: String(port), STUDIO_PORT: String(bridge.port) }, { cwd: ui }))
     browser = await chromium.launch()
     const page = await browser.newPage({ viewport: { width, height } })
-    page.setDefaultTimeout(15_000)
+    page.setDefaultTimeout(15_000 * patience)
     const errors = []
     page.on('pageerror', (e) => errors.push(e.stack ?? e.message))
     // While the backend is dead, the page's web server answers for it with 502, which the backend never does.
