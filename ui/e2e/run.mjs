@@ -1,0 +1,30 @@
+// Runs the browser suites. Each uses its own ports, data directory and project, so they can overlap;
+// how many do depends on the machine. `node e2e/run.mjs observe learn` runs only those.
+import { spawn } from 'node:child_process'
+import { availableParallelism } from 'node:os'
+import { join } from 'node:path'
+import { withStudio } from './harness.mjs'
+
+// Longest first, so the last ones to finish are short.
+const ALL = ['campaigns', 'flood', 'proxies', 'notebook', 'defi', 'editor-lsp', 'editor-keys', 'desktop-qa', 'learn', 'testing', 'observe', 'develop', 'regressions', 'simulate', 'contracts', 'smoke', 'security', 'debugtest', 'analysis', 'compare', 'networks', 'plugins', 'fuzzers', 'analysers', 'release', 'hostile', 'lifecycle', 'panels', 'docks', 'audit', 'challenges', 'bitcoin', 'btc-locks', 'learn-bitcoin', 'learn-ethereum', 'learn-accounts', 'challenges-bitcoin', 'trust', 'attached', 'honest', 'variables', 'keyboard', 'size']
+const wanted = process.argv.slice(2)
+const queue = wanted.length ? wanted : ALL
+// All suites share Vite's cache of libraries. If it is missing or old, several servers would rebuild it
+// under each other's feet, and pages would ask for files that are gone. So the app is opened once before.
+await withStudio(async () => {})
+const width = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 4)))
+let failed = 0
+
+const run = (name) => new Promise((done) => {
+  const started = Date.now()
+  let output = ''
+  const p = spawn(process.execPath, [join(import.meta.dirname, `${name}.mjs`)], { stdio: ['ignore', 'pipe', 'pipe'] })
+  for (const s of [p.stdout, p.stderr]) s.on('data', (d) => (output += d))
+  p.on('exit', (code) => {
+    if (code) failed++
+    console.log(`${code ? 'FAIL' : 'ok  '} ${name} (${Math.round((Date.now() - started) / 1000)} s)${code ? `\n${output}` : ''}`)
+    done()
+  })
+})
+await Promise.all(Array.from({ length: width }, async () => { while (queue.length) await run(queue.shift()) }))
+process.exit(failed ? 1 : 0)

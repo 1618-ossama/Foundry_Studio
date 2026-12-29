@@ -1,0 +1,30 @@
+.exp-center { justify-content: center; }
+.exp-dir > .btn { margin-bottom: 1px; }
+.exp-recent { max-height: 180px; overflow: auto; }
+.exp-recent > li { padding: 0; }
+.exp-recent button { width: 100%; text-align: left; padding: 5px 8px; overflow-wrap: anywhere; }
+.exp > .toolbar { gap: 4px; padding: 4px 6px 4px 10px; }
+.exp-title { min-width: 0; flex: 0 1 auto; }
+.exp-tools { display: flex; }
+.exp-tools [aria-pressed=true] { background: var(--hover); color: var(--text); }
+.exp-tree, .exp-tree ul { list-style: none; margin: 0; padding: 0; }
+.exp-tree { padding: 4px 0; }
+.exp-row { display: flex; align-items: center; height: 24px; position: relative; }
+.exp-row:hover, .exp-row.sel { background: var(--raised); }
+.exp-row.on { background: var(--hover); box-shadow: inset 2px 0 var(--accent); }
+.exp-name { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 6px; text-align: left; padding-right: 6px; }
+.exp-name:focus-visible, .exp-hit:focus-visible { outline-offset: -2px; }
+.exp-name > .icon { color: var(--muted); }
+.exp-many { margin: 0; padding: 2px 10px 4px 34px; color: var(--muted); font-size: 12px; }
+.exp-dotfile .exp-name { color: var(--muted); }
+.exp-twist { width: 11px; flex: none; display: grid; color: var(--faint); }
+.exp-twist.open .icon { transform: rotate(90deg); }
+/* Kept in the tab order while invisible. */
+.exp-actions { display: flex; width: 0; overflow: hidden; opacity: 0; }
+.exp-row:hover .exp-actions, .exp-row:focus-within .exp-actions { width: auto; opacity: 1; padding-right: 4px; }
+.exp-actions .btn.small { height: 22px; }
+.exp-search { display: grid; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); flex: none; font-size: 12px; }
+.exp-file { padding: 7px 10px 3px; color: var(--muted); }
+.exp-hit { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 8px; width: 100%; text-align: left; padding: 2px 10px 2px 6px; }
+.exp-hit > span:first-child { text-align: right; color: var(--faint); }
+.exp-hit:hover { background: var(--hover); }

@@ -1,0 +1,15 @@
+.home > * { max-width: 920px; }
+.home-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.home .cols > .section + .section { border-top: 0; padding-top: 0; }
+.home-title { justify-content: space-between; align-items: flex-start; }
+.home-title > div { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.home .row > .field { min-width: min(100%, 220px); }
+.home-rows, .home-txs, .home-accounts { list-style: none; margin: 0; padding: 0; }
+.home-rows li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.home-rows li > div { flex: 1; min-width: 0; display: grid; overflow-wrap: anywhere; }
+.home-txs button { display: flex; flex-wrap: wrap; gap: 2px 14px; width: 100%; text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); }
+.home-txs button:hover { background: var(--hover); }
+.home-hash { color: var(--blue-text); }
+.home-accounts li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+
+.home-rows li:last-child, .home-accounts li:last-child { border-bottom: 0; }

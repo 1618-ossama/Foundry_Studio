@@ -1,0 +1,18 @@
+.net-tab { min-height: 100%; }
+.net-canvas { height: 260px; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
+.net-gossip-graph { height: 380px; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
+.net-form { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); align-items: start; }
+.net-narrow { width: 140px; }
+.net-narrow.net-wide { width: 190px; }
+.net-side { min-width: 0; }
+.net-balances { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0; }
+.net-balances dt { color: var(--muted); }
+.net-balances dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.net-checks { display: flex; flex-wrap: wrap; gap: 8px 18px; border: 0; margin: 0; padding: 0; }
+.net-checks legend { color: var(--muted); font-size: 12px; padding: 0 0 4px; }
+.net-scroll { overflow-x: auto; }
+.net-actions { justify-content: flex-end; }
+.net-log { list-style: none; margin: 0; padding: 0; max-height: 280px; overflow: auto; }
+.net-log li { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.net-log li > div { min-width: 0; overflow-wrap: anywhere; }
+.net-log .badge { flex: none; min-width: 76px; justify-content: center; }

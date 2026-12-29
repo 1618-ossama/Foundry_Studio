@@ -1,0 +1,16 @@
+{
+  "rightful": [
+    {"name": "Alice and Bob pay together", "witness": ["0 <sig:alice> <sig:bob> 2", "0 <sig:alice> <sig:bob>"]},
+    {"name": "Alice and you pay together", "witness": ["0 <sig:alice> <sig:you> 2", "0 <sig:alice> <sig:you>"]},
+    {"name": "Bob and you pay together", "witness": ["0 <sig:bob> <sig:you> 2", "0 <sig:bob> <sig:you>"]},
+    {"name": "All three pay together", "witness": ["0 <sig:alice> <sig:bob> <sig:you> 3", "0 <sig:alice> <sig:bob> 2", "0 <sig:alice> <sig:bob>"]}
+  ],
+  "attacks": [
+    {"name": "You pay alone", "witness": "0 <sig:you> 1"},
+    {"name": "Alice pays alone", "witness": "0 <sig:alice> 1"},
+    {"name": "Bob pays alone", "witness": "0 <sig:bob> 1"},
+    {"name": "You pay alone, with the count written in two bytes", "witness": "0 <sig:you> <0100>"},
+    {"name": "A spend with no signature", "witness": ["0 0", "0"]},
+    {"name": "You sign twice", "witness": ["0 <sig:you> <sig:you> 2", "0 <sig:you> <sig:you>"]}
+  ]
+}

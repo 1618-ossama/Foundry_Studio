@@ -1,0 +1,15 @@
+.gas-conditions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 10px; padding: 8px 10px; border-bottom: 1px solid var(--line); flex: none; }
+.gas-conditions .field { flex: 1 1 110px; max-width: 190px; }
+.gas-conditions .check { height: 30px; }
+.gas-metric { width: auto; }
+.gas-limit { max-width: 420px; justify-items: stretch; }
+.gas-off { display: none; }
+/* min-height: a scroll box in a grid would otherwise be squashed to nothing. */
+.gas-scroll { overflow-x: auto; min-height: max-content; }
+.grow.pad > .field, .gas-pair .field, .gas-base { max-width: 360px; }
+.gas-scroll td small { display: block; }
+.gas-item { display: block; color: var(--muted); }
+.gas-sort { font-weight: inherit; }
+.gas-picks { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.gas-picks legend { color: var(--muted); font-size: 12px; padding: 0 0 4px; }
+.gas-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }

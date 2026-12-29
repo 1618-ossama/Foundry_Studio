@@ -1,0 +1,14 @@
+{
+  "rightful": [
+    {"name": "Alice spends", "witness": "<sig:alice> 1", "now": {"height": 900100, "age": 100}},
+    {"name": "You inherit after two years", "witness": ["<sig:you> 0", "<sig:you> <>"], "now": {"height": 1005200, "age": 105200}, "sequence": 105120, "locktime": 1005199}
+  ],
+  "attacks": [
+    {"name": "The heir after nine months", "witness": ["<sig:you> 0", "<sig:you> <>"], "now": {"height": 940000, "age": 40000}, "sequence": 39584, "locktime": 939999},
+    {"name": "The heir after fifteen months", "witness": ["<sig:you> 0", "<sig:you> <>"], "now": {"height": 966000, "age": 66000}, "sequence": 105120, "locktime": 965999},
+    {"name": "The heir after fifteen months, with the sequence 65535", "witness": ["<sig:you> 0", "<sig:you> <>"], "now": {"height": 966000, "age": 66000}, "sequence": 65535, "locktime": 965999},
+    {"name": "The heir after fifteen months, counting in time", "witness": ["<sig:you> 0", "<sig:you> <>"], "now": {"height": 966000, "age": 66000}, "sequence": 4259839, "locktime": 965999},
+    {"name": "The heir a week before the two years are over", "witness": ["<sig:you> 0", "<sig:you> <>"], "now": {"height": 1004000, "age": 104000}, "sequence": 105120, "locktime": 1003999},
+    {"name": "The heir takes Alice's branch", "witness": "<sig:you> 1"}
+  ]
+}

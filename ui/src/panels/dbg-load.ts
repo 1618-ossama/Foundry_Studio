@@ -1,0 +1,130 @@
+import { toHex, type Hex } from 'viem'
+import { decodeRevert } from '../lib/abi'
+import { call } from '../backend'
+import { doubtAbout, getTx, haltReason, placeOf, receiptOf, rpc, traceCall, traceTx, type Place, type StepTrace } from '../lib/chain'
+import { assemble } from '../lib/evm'
+import { adoptContracts, get, LAB, shared, type Artifacts, type Build, type DebugTarget, type Label } from '../store'
+import type { Contract, TxRequest } from '../types'
+import { findCreations } from './dbg-creation'
+import { analyse, type Analysis } from './dbg-trace'
+import type { Compiled } from './dbg-vars-model'
+
+export const SCRATCH: Hex = '0x00000000000000000000000000000000c0dec0de'
+/** Enough for any example, and little enough that a runaway loop still traces quickly. */
+export const PLAYGROUND_GAS = 1_000_000
+
+/** Settings of a re-run that `DebugTarget` cannot express, keyed by the target object. */
+export const extras = new WeakMap<DebugTarget, { from?: Hex; gas?: Hex; place?: Place }>()
+
+type TestTarget = Extract<DebugTarget, { kind: 'test' }>
+/** What a test run knows about its own addresses, none of which exist on the node. */
+export interface TestRun {
+  name: string
+  labels: Record<string, Label>
+  /** By address, as compiled for this run. */
+  contracts: Record<string, Contract>
+  builds: Record<string, Build>
+  /** The outermost calls: setUp, the calls of an invariant sequence, and the test. */
+  phases: { to: Hex; input: Hex; failed: boolean }[]
+  phase: number
+  /** How many steps of the whole run come before this phase. */
+  first: number
+  /** With it, random inputs come again. Absent if the project sets one. */
+  fuzzSeed?: string
+  compiled: Compiled
+}
+
+export interface Run extends Analysis {
+  test?: TestRun
+  id: number
+  target: DebugTarget
+  from: Hex
+  to: Hex | null
+  input: Hex
+  value: bigint
+  gasLimit?: Hex
+  /** Of the transaction, or of the one a simulated call ran in the place of. Without it, the latest state. */
+  place?: Place
+  /** Why a run in that place may differ from the original for another reason than its changes. */
+  doubt?: string
+  trace: StepTrace
+  /** For a plain empty trace: does the callee have code at all? */
+  calleeHasCode: boolean
+  reason?: string
+}
+
+let ids = 0
+
+interface TestTrace extends Pick<TestRun, 'first' | 'fuzzSeed' | 'compiled'> { phases: TestRun['phases']; phase: number; contracts: Record<string, string>; from: Hex; to: Hex; input: Hex; value: Hex; gasLimit: number; trace: StepTrace }
+
+async function loadTest(target: TestTarget): Promise<Run> {
+  const root = get().project?.root
+  const r = await call<TestTrace>('forge.debug', { ...target.opts, phase: target.phase })
+  // Forge has just written these, so they match the code that ran even under other compiler settings.
+  const artifacts = await call<Artifacts>('contracts.list')
+  if (get().project?.root !== root) throw new Error('The project was closed while its test was running.')
+  const { evmVersion, optimizerRuns, viaIr, plain } = target.opts
+  if (!evmVersion && !optimizerRuns && !viaIr && !plain) adoptContracts(artifacts)
+  const contracts = Object.fromEntries(Object.entries(r.contracts).flatMap(([address, id]) => {
+    const c = artifacts.contracts.find((x) => `${x.source}:${x.name}` === id)
+    return c ? [[address, c]] : []
+  }))
+  const { trace, from, to, input } = r
+  for (const l of trace.structLogs) if (l.error) l.error = haltReason(l.error)
+  const value = BigInt(r.value)
+  const analysis = analyse(trace, { to, input, value }, trace.memory)
+  findCreations(analysis, { memory: trace.memory, contracts: [...artifacts.contracts, ...LAB] })
+  // Forge names an account by its runtime code, and a constructor that failed leaves none to go by.
+  for (const f of analysis.frames) {
+    const c = f.creation && f.storageAddress ? artifacts.contracts.find((x) => x.source === f.creation!.code?.source && x.name === f.creation!.name) : undefined
+    if (c) contracts[f.storageAddress!.toLowerCase()] ??= c
+  }
+  const reason = trace.failed ? decodeRevert(trace.returnValue, [...Object.values(contracts), ...shared.known()]) ?? analysis.steps.at(-1)?.error : undefined
+  return {
+    ...analysis, id: ++ids, target, from, to, input, value, gasLimit: toHex(r.gasLimit), trace, calleeHasCode: false, reason,
+    test: { name: target.name, labels: target.labels, contracts, builds: artifacts.builds, phases: r.phases, phase: r.phase, first: r.first, fuzzSeed: r.fuzzSeed ?? undefined, compiled: r.compiled },
+  }
+}
+
+export async function load(target: DebugTarget): Promise<Run> {
+  if (target.kind === 'test') return loadTest(target)
+  const extra = extras.get(target) ?? {}
+  let from: Hex, to: Hex | null, input: Hex, value: bigint, gasLimit: Hex | undefined
+  let trace: StepTrace, created: Hex | null = null, place = extra.place
+  // Asked at the same time, so that nobody waits longer.
+  const doubt = place && doubtAbout(place)
+  if (target.kind === 'tx') {
+    const tx = await getTx(target.hash)
+    if (!tx) throw new Error(`Transaction ${target.hash} is not on this chain. It may belong to an earlier node session; pick a newer one.`)
+    const receipt = await receiptOf(target.hash)
+    ;({ from, to, input, value: value } = { ...tx, value: BigInt(tx.value) })
+    gasLimit = tx.gas
+    created = receipt.contractAddress
+    place = placeOf(tx)
+    trace = await traceTx(target.hash, target.end)
+  } else {
+    const request: TxRequest = target.kind === 'call'
+      ? target.request
+      : { from: extra.from ?? get().accounts[0], to: SCRATCH, data: target.calldata ?? '0x', value: target.value, gas: extra.gas ?? toHex(PLAYGROUND_GAS) }
+    const code = target.kind === 'call' ? target.code : assemble(target.asm)
+    from = request.from
+    to = request.to ?? null
+    input = request.data ?? '0x'
+    value = BigInt(request.value ?? 0)
+    gasLimit = request.gas
+    trace = await traceCall(request, code, place)
+  }
+  const analysis = analyse(trace, { to, input, value, created }, trace.memory)
+  findCreations(analysis, { memory: trace.memory, contracts: shared.known(), imported: !!get().imported.length })
+  const calleeHasCode = !trace.structLogs.length && !!to && (await rpc<Hex>('eth_getCode', to, 'latest')) !== '0x'
+  const reason = trace.failed ? decodeRevert(trace.returnValue, shared.known()) ?? analysis.steps.at(-1)?.error : undefined
+  return { ...analysis, id: ++ids, target, from, to, input, value, gasLimit, place, doubt: await doubt, trace, calleeHasCode, reason }
+}
+
+export async function latestTransaction(): Promise<Hex | undefined> {
+  const head = Number(await rpc<Hex>('eth_blockNumber'))
+  for (let n = head; n >= 0 && n > head - 200; n--) {
+    const b = await rpc<{ transactions: Hex[] } | null>('eth_getBlockByNumber', toHex(n), false)
+    if (b?.transactions.length) return b.transactions.at(-1)
+  }
+}

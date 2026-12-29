@@ -1,0 +1,13 @@
+{
+  "title": "The riddle",
+  "topic": "ordering",
+  "level": 2,
+  "brief": "`Riddle` pays 10 ether to the first who gives the answer. So that nobody can lift an answer from a transaction that is still waiting to be mined, a solver first commits to it: `commit` takes what `seal` returns for your answer and a random salt, and only then does `claim` reveal the two.\n\nWhoever offered the reward can take it back after 30 days.",
+  "goal": "Alice has solved it, committed some blocks ago, and has just sent the claim. It is waiting, and you can read it in `pendingClaim`. Get the 10 ether before that claim is mined. It goes into the current block, and so does whatever you send ahead of it.",
+  "hints": [
+    "Once Alice's claim can be read, what do you know that you did not before?",
+    "Alice's commitment is no use to you. What would you need to have of your own, and when does the contract want it to have been made?",
+    "Compare the block of a commitment with the block of a claim. Which cases does the check let through?",
+    "A commitment made in this very block is accepted. Commit to the revealed answer and claim at once."
+  ]
+}

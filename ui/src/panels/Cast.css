@@ -1,0 +1,23 @@
+.cast { container: cast / inline-size; }
+.cast [hidden] { display: none; }
+.cast-builder { display: grid; grid-template-columns: minmax(0, 1fr); border-bottom: 1px solid var(--line); }
+.cast-catalogue { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; min-width: 0; border-bottom: 1px solid var(--line); }
+.cast-catalogue > .input { flex: none; }
+.cast-commands { max-height: 190px; overflow: auto; }
+.cast-commands h4 { color: var(--muted); font-size: 11.5px; font-weight: 500; padding: 6px 6px 2px; }
+.cast-commands button { display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 2px 6px; text-align: left; border-radius: 4px; min-width: 0; }
+.cast-commands button:hover, .cast-commands button.on { background: var(--hover); }
+.cast-commands button.on { box-shadow: inset 2px 0 var(--accent); }
+.cast-commands small { color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cast-commands button > span { flex: none; }
+@container cast (min-width: 620px) {
+  .cast-builder { grid-template-columns: 250px minmax(0, 1fr); align-items: stretch; }
+  .cast-catalogue { border-bottom: 0; border-right: 1px solid var(--line); }
+  .cast-commands { max-height: 430px; }
+  .cast-commands small { display: none; }
+}
+.cast-preview, .cast-out { max-height: 260px; }
+.cast-entry { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.cast-entry-head { display: flex; gap: 8px; align-items: baseline; text-align: left; min-width: 0; }
+.cast-entry-head .mono { min-width: 0; overflow-wrap: anywhere; }
+.cast-history { border-top: 0; }

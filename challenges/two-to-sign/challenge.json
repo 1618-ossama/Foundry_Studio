@@ -1,0 +1,22 @@
+{
+  "kind": "script",
+  "title": "Two to sign",
+  "topic": "signatures",
+  "level": 1,
+  "brief": "Your coin is protected by two keys: yours and your bank's. The bank signs a payment only after its fraud check, so a thief who has your key alone gets nothing. That is the idea.",
+  "goal": "Spend the coin without the bank's signature.",
+  "hints": [
+    "Follow the stack. What does each OP_CHECKSIG leave behind?",
+    "What happens to the answer of the bank's check?",
+    "OP_CHECKSIG only says yes or no, and OP_DROP throws the answer away. Put something in the place of the bank's signature that is not a signature."
+  ],
+  "situation": {
+    "height": 900000,
+    "age": 10,
+    "value": 100000
+  },
+  "keys": {
+    "you": "You, the customer",
+    "bank": "The bank"
+  }
+}

@@ -1,0 +1,13 @@
+.chisel-intro { font-size: 12px; min-width: 0; }
+.chisel-body { flex: 1; min-height: 0; container-type: size; }
+.chisel-layout { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 260px; grid-template-rows: minmax(0, 1fr); }
+.chisel-snippets { overflow: auto; border-left: 1px solid var(--line); padding: 8px 0; }
+.chisel-snippets section + section { margin-top: 10px; }
+.chisel-snippets h3 { padding: 0 10px 2px; color: var(--muted); font-weight: 500; font-size: 12px; }
+.chisel-snippets button { display: block; width: 100%; text-align: left; padding: 3px 10px; }
+.chisel-snippets button:hover { background: var(--hover); }
+.chisel-snippets code { display: block; font: 11.5px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container (max-width: 620px) {
+  .chisel-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
+  .chisel-snippets { border-left: 0; border-top: 1px solid var(--line); }
+}

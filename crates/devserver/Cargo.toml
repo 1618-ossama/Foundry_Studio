@@ -1,0 +1,12 @@
+[package]
+name = "studio-devserver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+studio-core = { path = "../core" }
+serde_json = "1"
+signal-hook = "0.3"
+libc = "0.2"

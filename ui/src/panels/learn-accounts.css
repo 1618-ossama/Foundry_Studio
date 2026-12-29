@@ -1,0 +1,3 @@
+.acc-log td { vertical-align: top; }
+.acc-why { overflow-wrap: anywhere; }
+.acc-log td:last-child { white-space: nowrap; }

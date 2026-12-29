@@ -1,0 +1,3 @@
+# A payment needs the customer (you) and the bank's fraud check.
+<pub:bank> OP_CHECKSIGVERIFY
+<pub:you> OP_CHECKSIG

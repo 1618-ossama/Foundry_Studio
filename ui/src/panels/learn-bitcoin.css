@@ -1,0 +1,7 @@
+.btcl-table td, .btcl-table th { vertical-align: top; }
+.btcl-table { font-variant-numeric: tabular-nums; }
+.btcl-scroll { max-height: 260px; overflow: auto; }
+.btcl-tx { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+.btcl-tx > div { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; display: grid; gap: 4px; align-content: start; min-width: 0; }
+.btcl-tx h4 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 0; }
+@container (max-width: 640px) { .btcl-table td, .btcl-table th { padding-left: 6px; padding-right: 6px; } }

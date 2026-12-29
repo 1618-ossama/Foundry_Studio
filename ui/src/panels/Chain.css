@@ -1,0 +1,25 @@
+.chain-view { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.chain-strip { display: flex; align-items: center; flex: none; overflow-x: auto; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.chain-older { margin-right: 10px; flex: none; }
+.chain-block { flex: none; width: 108px; display: grid; gap: 4px; padding: 6px 8px; text-align: left; background: var(--raised); border: 1px solid var(--line-strong); border-radius: 6px; animation: chain-enter .25s ease-out; }
+.chain-block:hover { border-color: var(--muted); }
+.chain-block.on { outline: 2px solid var(--s1); outline-offset: 1px; }
+.chain-block.parent { border-color: var(--s1); border-style: dashed; }
+.chain-block.moved { border-color: var(--warning); background: rgb(251 179 21 / .12); }
+.chain-top { display: flex; justify-content: space-between; gap: 4px; font-size: 12px; }
+.chain-top span { color: var(--muted); white-space: nowrap; }
+.chain-gas { height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.chain-gas i { display: block; height: 100%; background: var(--s1); }
+.chain-hash { display: flex; align-items: center; gap: 4px; font: 11px var(--mono); color: var(--muted); white-space: nowrap; }
+.chain-block.moved .chain-hash { color: var(--text); font-family: var(--sans); }
+.chain-link { flex: none; width: 18px; height: 1.5px; background: var(--line-strong); position: relative; }
+.chain-link::before { content: ''; position: absolute; left: 0; top: -2.5px; border: 3.5px solid transparent; border-left: 0; border-right: 5px solid var(--line-strong); }
+.chain-link.broken { background: none; border-top: 2px dashed var(--critical); }
+.chain-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 12px 12px; }
+.chain-pinned { padding-bottom: 6px; }
+.chain-detail { --col: 340px; }
+.chain-detail .kv > div { grid-template-columns: 92px minmax(0, 1fr); }
+.chain-parent { gap: 4px; }
+.chain-scroll { overflow-x: auto; min-width: 0; }
+.chain-scroll .table th { position: static; }
+@keyframes chain-enter { from { opacity: 0; transform: translateX(14px); } }

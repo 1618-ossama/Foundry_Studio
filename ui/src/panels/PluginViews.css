@@ -1,0 +1,5 @@
+.plg-bar { flex-wrap: wrap; }
+.plg-bar > .input { min-width: 0; max-width: 100%; flex: 0 1 280px; }
+.plg-frame { display: flex; flex-direction: column; height: 100%; }
+.plg-frame iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--surface); }
+.plg-data { max-height: 120px; overflow-wrap: anywhere; }

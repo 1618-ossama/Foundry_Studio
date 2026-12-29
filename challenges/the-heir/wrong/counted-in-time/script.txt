@@ -1,0 +1,7 @@
+OP_IF
+    <pub:alice> OP_CHECKSIG
+OP_ELSE
+    # For the heir: two years of blocks after the coin was created.
+    4259839 OP_CHECKSEQUENCEVERIFY OP_DROP
+    <pub:you> OP_CHECKSIG
+OP_ENDIF

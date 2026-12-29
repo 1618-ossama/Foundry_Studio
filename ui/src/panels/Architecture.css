@@ -1,0 +1,29 @@
+.arch { container: arch / size; }
+.arch-legend { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 5px 10px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 11.5px; flex: none; }
+.arch-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.arch-line { width: 18px; border-top: 2px solid var(--line-strong); }
+.arch-line.arch-inherits { border-color: var(--s1); }
+.arch-line.arch-creates { border-color: var(--s3); }
+.arch-line.arch-uses { border-color: var(--s3); border-top-style: dashed; }
+.arch-line.arch-references { border-top-style: dashed; }
+.arch-box { width: 10px; height: 10px; border: 1.5px solid var(--s1); border-radius: 2px; }
+.arch-box.arch-abstract { border-color: var(--s4); }
+.arch-box.arch-interface { border-color: var(--s3); }
+.arch-box.arch-library { border-color: var(--s5); }
+.arch-body { flex: 1; min-height: 0; display: flex; }
+.arch-graph { flex: 1; min-width: 0; min-height: 0; }
+.arch-details { width: 300px; flex: none; overflow: auto; border-left: 1px solid var(--line); padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+.arch-details > * { flex: none; }
+.arch-details header { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
+.arch-details header > div { min-width: 0; overflow-wrap: anywhere; }
+.arch-details section { border-top: 1px solid var(--line); padding-top: 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.arch-details h4 { font-size: 12px; font-weight: 500; color: var(--muted); }
+.arch-relation { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; }
+.arch-link { color: var(--blue-text); margin-right: 10px; overflow-wrap: anywhere; text-align: left; }
+.arch-link:hover { text-decoration: underline; }
+.arch-member { font: 12px var(--mono); text-align: left; overflow-wrap: anywhere; padding: 1px 4px; border-radius: 3px; }
+.arch-member:hover { background: var(--hover); }
+@container arch (max-width: 620px) {
+  .arch-body { flex-direction: column; }
+  .arch-details { width: auto; height: 50%; border-left: 0; border-top: 1px solid var(--line); }
+}

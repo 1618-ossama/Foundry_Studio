@@ -1,0 +1,66 @@
+// What the scanners report about the open project. Security and Audit show the same results, wherever they were run.
+import { create } from 'zustand'
+import { call } from '../backend'
+import { errText } from '../lib/format'
+import { get, refreshFiles, useStore } from '../store'
+import { merge, type Finding, type Report } from './sec-merge'
+
+/** `version` is that of the files (`fsVersion`) when it began. */
+export interface Result { found: Report[]; version: number }
+interface State {
+  lint?: Result
+  /** Of analysers that are not part of Foundry, by name. */
+  external: Record<string, Result>
+  /** Of all of them, each flaw once. Nothing if nothing has been run. */
+  findings?: Finding[]
+  busy: boolean
+  error?: { message: string; detail?: string }
+}
+const EMPTY: State = { lint: undefined, external: {}, findings: undefined, busy: false, error: undefined }
+export const useScan = create<State>(() => EMPTY)
+
+function put(p: Partial<State>) {
+  useScan.setState((s) => {
+    const { lint, external } = { ...s, ...p }
+    // forge lint first, so that its wording names what several tools found.
+    const results = [...(lint ? [lint] : []), ...Object.keys(external).sort().map((k) => external[k])]
+    return { ...p, findings: results.length ? merge(results.flatMap((r) => r.found)) : undefined }
+  })
+}
+
+let running: Promise<void> | undefined
+/** Runs forge lint. Whoever asks while it runs waits for the same answer. It fails like the call itself. */
+export const scan = (): Promise<void> => (running ??= lint().finally(() => (running = undefined)))
+async function lint() {
+  const root = get().project?.root, version = get().fsVersion
+  put({ busy: true, error: undefined })
+  try {
+    const found = (await call<Omit<Report, 'tool'>[]>('forge.lint')).map((f) => ({ ...f, tool: 'forge lint' }))
+    if (get().project?.root === root) put({ lint: { found, version }, busy: false })
+  } catch (e) {
+    if (get().project?.root === root) put({ lint: undefined, busy: false, error: { message: errText(e), detail: (e as { detail?: string }).detail } })
+    throw e
+  }
+}
+/** The same, unless there is a result for the files as they are. */
+export const scanned = async () => { if (useScan.getState().lint?.version !== get().fsVersion) await scan() }
+
+export function setResult(tool: string, result?: Result) {
+  const { [tool]: _, ...rest } = useScan.getState().external
+  put({ external: result ? { ...rest, [tool]: result } : rest })
+}
+
+/** Shows a file that the audit has written. It is no source, so results for the files before it still hold. */
+export function ownFile() {
+  const before = get().fsVersion
+  refreshFiles()
+  const now = get().fsVersion, moved = (r: Result) => (r.version === before ? { ...r, version: now } : r)
+  useScan.setState((s) => ({ lint: s.lint && moved(s.lint), external: Object.fromEntries(Object.entries(s.external).map(([k, r]) => [k, moved(r)])) }))
+}
+
+useStore.subscribe((s, p) => {
+  if (s.project?.root !== p.project?.root) {
+    running = undefined
+    useScan.setState(EMPTY)
+  }
+})

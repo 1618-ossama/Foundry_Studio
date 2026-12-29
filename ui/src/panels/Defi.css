@@ -1,0 +1,18 @@
+.defi-form { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); align-items: start; }
+.defi-divided { border-top: 1px solid var(--line); padding-top: 14px; }
+.defi-map { display: flex; flex-wrap: wrap; height: 100%; min-height: 420px; }
+.defi-canvas { flex: 999 1 460px; min-height: 420px; min-width: 0; }
+.defi-detail { flex: 1 1 240px; padding: 14px; border-left: 1px solid var(--line); min-width: 0; align-content: start; }
+.defi-scroll { overflow-x: auto; }
+.defi-positions td { font-variant-numeric: tabular-nums; vertical-align: middle; }
+.defi-pick { font-weight: 600; }
+.defi-health { display: grid; gap: 4px; min-width: 110px; justify-items: start; }
+.defi-health .meter { width: 100%; }
+.defi-act { min-width: 84px; }
+.defi-log { margin: 0; padding-left: 34px; max-height: 260px; }
+.defi-event { color: var(--muted); overflow-wrap: anywhere; }
+.defi-activity .num { width: 64px; }
+[data-panel="defi"] .toolbar .tabs { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
+.defi-changes .num, .defi-positions .num { font-variant-numeric: tabular-nums; }
+.defi-params > .field { flex: 0 1 240px; min-width: 0; }
+.defi-changes td.num, .defi-changes th, [data-testid="positions"] td { white-space: nowrap; }

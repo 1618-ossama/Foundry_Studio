@@ -1,0 +1,13 @@
+.cov-scroll { overflow-x: auto; min-height: max-content; }
+.cov-file { text-align: left; overflow-wrap: anywhere; }
+.cov-lines > div { display: grid; grid-template-columns: minmax(50px, 180px) 48px; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.cov-name { overflow-wrap: anywhere; min-width: 0; }
+.cov-uncovered { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 5px 10px; border-bottom: 1px solid var(--line); flex: none; max-height: 64px; overflow: auto; }
+.cov-fn { color: var(--blue-text); }
+.cov-fn:hover { text-decoration: underline; }
+.cov-note { padding: 4px 10px; font-size: 12px; flex: none; }
+.cov-why:not(:empty) { padding: 5px 10px; border-block: 1px solid var(--line); flex: none; }
+/* Striped and dashed, so that it is not told apart by colour alone. */
+.code-line.partial { background: repeating-linear-gradient(135deg, rgb(251 179 21 / .2) 0 5px, rgb(251 179 21 / .07) 5px 10px); border-left: 3px dashed var(--warning); }
+.code-line.partial .code-gutter { color: var(--text); }
+.code-line.partial.active { box-shadow: inset 0 0 0 1px var(--accent); }

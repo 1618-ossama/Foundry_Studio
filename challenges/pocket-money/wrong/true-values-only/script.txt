@@ -1,0 +1,13 @@
+# The spender says which rule applies.
+#   1: the guardian signs as well
+#   2: a week (1008 blocks) has passed since the coin arrived
+OP_DUP 1 OP_EQUAL OP_IF
+    OP_DROP <pub:guardian> OP_CHECKSIGVERIFY
+OP_ELSE
+    OP_DUP 2 OP_EQUAL OP_IF
+        OP_DROP 1008 OP_CHECKSEQUENCEVERIFY OP_DROP
+    OP_ELSE
+        OP_VERIFY
+    OP_ENDIF
+OP_ENDIF
+<pub:you> OP_CHECKSIG

@@ -1,0 +1,14 @@
+{
+  "rightful": [
+    {"name": "You and the guardian spend together", "witness": "<sig:you> <sig:guardian> 1"},
+    {"name": "You spend alone after a week", "witness": ["<sig:you> 2", "<sig:you> 0", "<sig:you> <>"], "now": {"height": 901000, "age": 1010}, "sequence": 1008}
+  ],
+  "attacks": [
+    {"name": "You name a rule that does not exist: 3", "witness": "<sig:you> 3"},
+    {"name": "You name rule 0", "witness": "<sig:you> 0"},
+    {"name": "You write 1 in two bytes", "witness": "<sig:you> <0100>"},
+    {"name": "You use the weekly rule today", "witness": "<sig:you> 2"},
+    {"name": "You claim a week that has not passed", "witness": "<sig:you> 2", "sequence": 1008},
+    {"name": "You leave the guardian's signature empty", "witness": "<sig:you> <> 1"}
+  ]
+}

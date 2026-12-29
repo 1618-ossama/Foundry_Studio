@@ -1,0 +1,100 @@
+# Changelog
+
+What has changed for users. What comes next is in the [roadmap](docs/roadmap.md).
+
+## Unreleased
+
+### Safety
+
+- A project that the app did not make runs nothing until you say that you trust it. The question names what its settings ask for beyond the usual, and is put again when they ask for more. Cast is kept out of such a project, too, because some of its commands compile.
+- The question of trust also names compiler adapters, compilers for some paths only, symbolic solvers, a fork cache outside the project, and comments in the source that give tests more than the settings do. Each of these could run a program or write outside the project without being named. You may be asked again about a project you trusted.
+- What was asked about is what runs. Before, if you opened another project while a build or test of the last one was starting, its later steps could run in the new one before you had been asked about it.
+- The question of trust is not put again after each build of a large project, and in one with very many files there is one answer that stays. The check takes well under a second also beside a Rust build and `node_modules`.
+- *Force rebuild* and `forge clean` are refused if the project's settings would make Forge empty a folder outside the project, or the project's own sources. The question of trust lists such folders.
+- A node that the app did not start is marked with its chain, and the app asks before anything is sent to it or signed by it.
+- Names that come from a plugin are marked and have the address beside them. Your project's ABIs come before a plugin's. Plugins with invisible or direction-changing characters in their texts do not load.
+- Git settings that a downloaded folder brings along no longer make Git run programs during a build.
+- The addresses of nodes and forks are no longer visible in the arguments of running programs. Saved settings can be read by your user only.
+- The terminal asks for trust before it opens in a project. If you say no, it can open in your home folder.
+- A project's `.env` can no longer quietly change how programs start, such as through `PATH`, `LD_*` or `GIT_*`. The question of trust names such variables, and the app sets its own values first.
+- **Plugins are off until you enable them once, also those you already have**, unless you had enabled their views. The question lists what a plugin adds. Before, its commands, lessons and names were used at once. Changing its files turns it off again.
+- Plugin views start only when you press a button.
+
+### Correctness
+
+- *Problems*, the status bar, the dashboard and *Medusa and Echidna* say how the last build ended: not built yet in this session, building, built and when, compiler errors, or failed and why. Before, "No errors" also stood there when nothing had been built, Foundry was missing or `foundry.toml` could not be read.
+- An error message stays until you dismiss it, and other messages do not close while you read them. *Problems → Messages* lists the last 50 with their time.
+- *Run tests* in the editor saves the file and runs its tests. Before, it only opened the *Tests* panel.
+- *Output* leaves out the short runs in which the app asks Forge for its settings, unless one failed.
+- *Node log* shows the requests to the node with Foundry 1.11, too. That release lists them only when asked.
+- Saving a file without Foundry installed says that Foundry is missing, and no longer that you have not trusted the project.
+- The window no longer stops when a command prints a lot. With *Output* in front, building a project with thousands of lint findings could block it for minutes, on every save. Output and the node's log are now passed on in batches, and say how many earlier lines are not shown.
+- The Bitcoin chain starts again after the app was killed or has crashed. Bitcoin and Anvil nodes now end with the app, however it ends, and a second window no longer interferes with the first one's chain.
+- Saving a source file can no longer leave half of it if the app or the computer stops at that moment.
+- The explorer shows files whose names begin with a dot. Searching in files still leaves them out. A hidden folder with more than 1,000 files, such as a Python environment, is named but not listed.
+- *Stop* in *Medusa and Echidna* no longer stops a Slither run that happens to be going on.
+- Leaving the debugger, or the project, also ends a session for variables that is only about to start. Before, it could go on unseen and take the place of the next one.
+- Builds no longer run Forge's linter, whose findings were not shown there. *Security* and the editor still ask for them. In a project that lets warnings fail a build (`deny`), nothing changes.
+- Replays, comparisons and *Modify and re-run* run in the original's exact place in its block, with its time and fees. Before, they ran on the state of the block before, and an unchanged replay could fail where the original had succeeded.
+- An answer of Forge in a form the app does not know is an error, and never "nothing found".
+- A function that is known only by its selector is shown with the address, and no longer under the name of a contract that happens to have the same function.
+- A failure deep inside a long trace stays visible in the debugger: a test keeps the calls that led to it, and a transaction or a simulated call that failed shows its end instead of its start.
+- The debugger and *Compare* show the source of constructors and name them with their arguments, such as `new Vault(1 ether)`. A contract that a test creates is no longer shown as `vm.deployCode`. *Bytecode* shows source for creation code.
+- The source stays on screen while the compiler's own instructions run, in grey, also in *Compare*. Before, it gave way to "No source line" at about a third of the steps.
+- Another call of the same fuzz test, chosen in the debugger, belongs to the same run. Before, the test ran again with other inputs.
+- The debugger keeps the tab you have chosen (*Memory*, *Storage*, …) from one run to the next.
+- The debugger hears the keyboard as soon as it opens, unless you are writing somewhere.
+- A result of Medusa or Echidna opens in your contract, at the call that broke the property. Before, it opened at the end of the app's own test, without source. Calls keep their names where memory was too large to record.
+- Where the optimizer lets two alike `require` statements share code, the debugger shows the one that failed, and no longer the other.
+- Storage behind a proxy has names. Transactions, the debugger and *Compare* take them from the code that worked on it, and show it when two contracts use one slot for different variables. *Storage* follows the pointer of an ERC-1967 proxy or beacon, also at earlier blocks.
+- Deployments with the same name are told apart by their address. A name you give by attaching a contract is no longer replaced, and experiment files keep it; older versions of the app cannot open a file that has one.
+- Balances and storage changed without mining a block are shown at once in every panel.
+- Saved gas baselines of two projects with long, similar paths are no longer mixed up. Older ones that may belong to another project say so.
+- Gas baselines record which Forge measured them, and say so if yours is another release.
+- After a new mutation run, changes marked as equivalent no longer count as missed for a moment.
+- A finding taken over from a scanner starts with the scanner's severity. Before, it was always Medium.
+- *Security* opens with the worst finding, and no longer with the first one by file name.
+- Times follow the clock of your system. In the packaged app they could be an hour off where the rules have changed in recent years, as in Morocco.
+- *Add to audit* on the same result of a test or fuzzer no longer makes a second finding.
+- What an audit report says goes through the same cleaning as other saved results: no remote URLs, known keys or home folder.
+- Version checks have a time limit, and *Cancel* always returns.
+- The DeFi lab waits for the figures of the newest block before its buttons act on them.
+
+### New
+
+- A panel opens where you are, beside the one you came from. A failing test, its debugger and its code stand side by side in one workspace. A panel that moves keeps what it holds: a terminal its shell, the editor its cursor, a form what was typed.
+- *Editor*: marks beside each test run or debug it and show how it ended. `Ctrl+P` opens a file by parts of its path, and `Alt+←` and `Alt+→` go back and forward after a jump.
+- A finding from Medusa or Echidna, or from a failing fuzz or invariant test, comes with a test that proves it. The audit's report contains the proofs, the versions of the tools and the compiler's settings.
+- A new proof can start from the set-up of one of your test contracts.
+- The size of text can be set, from 90 to 175 %, also by keyboard.
+- The app can be used by keyboard throughout: dialogs keep the focus and close with `Escape`, `Escape` and `Tab` leave the editor, `F6` goes from panel to panel, and dividers move with the arrow keys. A screen reader hears how builds and tests ended, and the command palette properly.
+- The command palette also runs all tests, starts and stops the node, formats the open file, and opens recent projects.
+- The debugger goes from source line to source line: next line, into, out, and the same backwards, with F10 and F11. A test of 2,245 single steps has 20 such lines. *Opcodes* brings back the single steps. Code in `lib/` is passed over unless you tick *Libraries too*.
+- Variables in the debugger: local ones and state, by name, with type and value, structs and the touched entries of mappings included. They work for tests and for mined transactions of the open project. Where the optimizer makes values unreliable the app says so, and a test can be run without it.
+- Breakpoints in the debugger: press a line number. *Continue* (F8) runs to the next one, forwards or back, and `Ctrl` with a press on a line number runs to that line.
+- *Security* and *Audit* share one list. A finding says whether it is in the audit or set aside as no flaw, in both places, and the audit lists what scanners report and nobody has decided on, Slither's findings included. Before, each panel scanned for itself and knew nothing of the other.
+- *Docs* shows the user guide, with the pages on installing the app and on writing plugins, and its links work. Before, the app and the guide each had a text of their own.
+- *Tests → Medusa and Echidna*: two fuzzers that you may have installed. A property they break becomes a Foundry test you can keep and step through.
+- *Coverage* marks lines where a branch never ran, and says which.
+- Results of tests, coverage and mutation can be saved to `reports/`, without remote addresses and known keys.
+- *Mutation*: a missed change can be marked as equivalent. It then leaves the score until its function changes.
+- *Settings* warns when forge, cast, anvil and chisel are of different releases, and the terminal uses the Foundry chosen there.
+- *Bitcoin*: a private chain with your own Bitcoin Core, a transaction builder, a Script stepper, and *Locks* for multisig, timelocks, hash locks and Taproot.
+- *Learn*: experiments on foundations, Bitcoin, Ethereum in depth, smart accounts and rollups, and 19 challenges on contracts and Bitcoin scripts.
+- *Test → Audit*: an audit from scope to report, with a test that proves each finding.
+
+### For publishing
+
+- The app's identifier is `io.github.1618-ossama.foundry-studio`, and with it the name of its data folder. Whoever used it before the first release can rename `~/.local/share/dev.foundrystudio.app` to `~/.local/share/io.github.1618-ossama.foundry-studio`.
+- `SECURITY.md`, `CONTRIBUTING.md`, and a weekly check of the dependencies. Plugin panels are marked as experimental. DOMPurify is updated to 3.5.2.
+
+### Removed
+
+- Aderyn. Its makers retired it in November 2026, and it cannot be installed any more. A copy you have is no longer used; Slither still is.
+
+### Packages
+
+- Tested with Medusa 1.6.0 as well as 1.5.1.
+- Tested with Foundry 1.11.0, which the `-full` package brings along. 1.10 still works.
+- The third-party notices include the licences of vendored code and, in the `-full` package, of everything inside the bundled Foundry.
+- Every file of a release is built twice and has to come out identical.

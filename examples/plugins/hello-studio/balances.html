@@ -1,0 +1,86 @@
+<title>Balances</title>
+<style>
+  body { margin: 0; padding: 12px; background: var(--surface); color: var(--text); font: 13px var(--sans, system-ui); }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th, td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; }
+  td:last-child, th:last-child { text-align: right; width: 40%; }
+  code { font-family: var(--mono, monospace); color: var(--muted); }
+  form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 16px; }
+  label { display: grid; gap: 2px; color: var(--muted); }
+  select, input, button { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line-strong); border-radius: 5px; padding: 4px 8px; }
+  #status { color: var(--muted); }
+  #status.error { color: var(--critical-text); }
+</style>
+<p id="status">Reading the chain…</p>
+<table hidden>
+  <thead><tr><th>Name</th><th>Address</th><th>Balance (ETH)</th></tr></thead>
+  <tbody></tbody>
+</table>
+<form hidden>
+  <label>Send to <select id="to"></select></label>
+  <label>Amount in ETH <input id="amount" value="1" inputmode="decimal" size="8"></label>
+  <button>Ask to send</button>
+</form>
+<p id="sent" role="status"></p>
+<script>
+  const $ = (s) => document.querySelector(s)
+  const WEI = 10n ** 18n
+  // Four decimals, without going through floating point.
+  const eth = (wei) => `${wei / WEI}.${String((wei % WEI) / 10n ** 14n).padStart(4, '0')}`
+  const toWei = (text) => {
+    const m = /^(\d+)(?:\.(\d{1,18}))?$/.exec(text.trim())
+    if (!m) throw new Error('Enter an amount such as 0.5')
+    return BigInt(m[1]) * WEI + BigInt((m[2] || '').padEnd(18, '0'))
+  }
+  const say = (el, text, error) => { el.textContent = text; el.className = error ? 'error' : '' }
+
+  let turn = 0
+  async function refresh() {
+    const mine = ++turn
+    try {
+      const [{ labels }, accounts] = await Promise.all([studio.contracts(), studio.rpc('eth_accounts')])
+      const names = new Map(accounts.map((a) => [a.toLowerCase(), '']))
+      for (const l of labels) names.set(l.address, l.name)
+      const rows = await Promise.all([...names].map(async ([address, name]) => ({ address, name, wei: BigInt(await studio.rpc('eth_getBalance', [address, 'latest'])) })))
+      if (mine !== turn) return
+      $('tbody').replaceChildren(...rows.map((r) => {
+        const tr = document.createElement('tr')
+        for (const [i, text] of [r.name || '—', r.address, eth(r.wei)].entries()) {
+          const td = tr.appendChild(document.createElement('td'))
+          td.appendChild(document.createElement(i === 1 ? 'code' : 'span')).textContent = text
+          td.title = text
+        }
+        return tr
+      }))
+      const to = $('#to'), before = to.value
+      to.replaceChildren(...rows.map((r) => new Option(r.name || r.address, r.address)))
+      to.value = before || rows[1]?.address || rows[0]?.address || ''
+      $('table').hidden = $('form').hidden = !rows.length
+      say($('#status'), rows.length ? '' : 'No accounts or named contracts yet.')
+    } catch (e) {
+      if (mine !== turn) return
+      $('table').hidden = $('form').hidden = true
+      say($('#status'), `${e.message} Start Anvil to see balances.`, true)
+    }
+  }
+
+  $('form').addEventListener('submit', (e) => e.preventDefault())
+  // Forms cannot submit from a sandboxed view, so the button and Enter are handled here.
+  async function ask() {
+    try {
+      say($('#sent'), 'Waiting for your answer…')
+      const r = await studio.send({ to: $('#to').value, value: toWei($('#amount').value).toString() })
+      say($('#sent'), `Sent in ${r.hash}`)
+      await studio.openTx(r.hash)
+    } catch (e) {
+      say($('#sent'), e.message, true)
+    }
+  }
+  $('form button').type = 'button'
+  $('form button').addEventListener('click', ask)
+  $('#amount').addEventListener('keydown', (e) => e.key === 'Enter' && ask())
+
+  studio.on('head', refresh)
+  refresh()
+</script>

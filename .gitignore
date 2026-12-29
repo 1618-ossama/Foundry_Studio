@@ -1,0 +1,8 @@
+/target
+/dist
+node_modules
+.vite
+/ui/dist
+/ui/test-results
+/src-tauri/gen
+.env

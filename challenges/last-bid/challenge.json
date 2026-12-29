@@ -1,0 +1,13 @@
+{
+  "title": "Last bid",
+  "topic": "dos",
+  "level": 1,
+  "brief": "`Auction` sells one thing to whoever has bid the most when three days are over. A bid has to be higher than the one before, and whoever is outbid gets their ether back in the same transaction, so that nobody has to come and ask for it.\n\nThe seller's money is kept in the contract until they call `withdraw`.",
+  "goal": "Bob leads with 1 ether and you have 2. Arrange things so that nobody can bid any higher, however much they offer, while the auction is still open.",
+  "hints": [
+    "A new bid does more than record the bid. What else has to work for it to go through?",
+    "Part of every new bid is a payment to whoever leads. Who decides whether that payment succeeds?",
+    "An address that can be paid does not have to accept. A contract without `receive` refuses ether.",
+    "Make a contract of yours the leading bidder, one that cannot be paid."
+  ]
+}

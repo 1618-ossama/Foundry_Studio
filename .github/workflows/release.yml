@@ -1,0 +1,114 @@
+# Runs only when a version tag is pushed to this repository: never for branches or pull requests,
+# so code from a fork is never near a secret. See docs/releasing.md.
+name: Release
+on:
+  push:
+    tags: ['v[0-9]*']
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Tag matches the app version
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "Tag $GITHUB_REF_NAME, but tauri.conf.json says $version" >&2; exit 1; }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: ui/package-lock.json }
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        with: { version: v1.11.0 }
+      - run: rustup component add clippy rustfmt
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev z3
+      - run: npm --prefix ui ci
+      # The shell embeds ui/dist, so it does not compile until that exists.
+      - run: npm --prefix ui run build
+      - run: cd ui && npx playwright install --with-deps chromium-headless-shell
+      - run: scripts/check.sh
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        flavor: ['', '--with-foundry']
+    runs-on: ${{ matrix.runner }}
+    # The aarch64 build has never been run: do not let it hold back the x86-64 release.
+    continue-on-error: ${{ matrix.runner == 'ubuntu-24.04-arm' }}
+    env:
+      # Repository variable, unset until there is somewhere to host updates.
+      UPDATE_INFORMATION: ${{ vars.UPDATE_INFORMATION }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        with: { version: v1.11.0 }
+      - run: scripts/build-appimage.sh ${{ matrix.flavor }}
+      - run: scripts/test-appimage.sh dist/*.AppImage
+      # A second build from the same image, at other paths, must give the very files uploaded below.
+      - run: scripts/verify-reproducible.sh --against dist ${{ matrix.flavor }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: appimage-${{ matrix.runner }}${{ matrix.flavor }}
+          path: |
+            dist/*.AppImage*
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    # Add required reviewers to this environment to approve each release by hand.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { path: dist, pattern: appimage-*, merge-multiple: true }
+      - run: cd dist && chmod +x ./*.AppImage && for f in ./*.sha256; do sha256sum -c "$f"; done
+      # A failed aarch64 job does not stop the release, so the draft itself has to say what is not there.
+      - name: Notes for the draft
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          {
+            echo "**The aarch64 files are experimental.** They were tested only in a virtual display, never on real hardware."
+            for arch in x86_64 aarch64; do
+              for suffix in "" -full; do
+                file="Foundry_Studio-$version$suffix-$arch.AppImage"
+                [ -f "dist/$file" ] && continue
+                if [ "$arch" = x86_64 ]; then echo "$file is missing" >&2; exit 1; fi
+                echo "::warning::$file is missing from the draft." >&2
+                echo
+                echo "**MISSING: \`$file\`.** Its job failed: $RUN_URL"
+              done
+            done
+          } > notes.md
+      - run: scripts/collect-sources.sh dist
+      - name: Sign, if a key is configured
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          if [ -z "$GPG_PRIVATE_KEY" ]; then
+            echo "::warning::No GPG_PRIVATE_KEY secret: this release is unsigned."
+            exit 0
+          fi
+          sudo apt-get update && sudo apt-get install -y zsync
+          export GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill all; rm -rf "$GNUPGHOME"' EXIT
+          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          GPG_KEY_ID=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ { print $10; exit }') scripts/sign-release.sh dist
+          gpg --batch --armor --export > dist/signing-key.asc
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -f dist/*.sources.txt
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md --generate-notes

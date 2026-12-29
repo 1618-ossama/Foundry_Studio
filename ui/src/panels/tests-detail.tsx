@@ -1,0 +1,254 @@
+import { useMemo, useState } from 'react'
+import { toFunctionSelector, type AbiFunction } from 'viem'
+import { call } from '../backend'
+import { CallTree } from '../components/CallTree'
+import { LabelScope, type Labels } from '../components/labels'
+import { BarChart, Meter } from '../components/charts'
+import { Badge, Button, ErrorBox, Hash, KV, Section, Stat, Stats, Tabs } from '../components/ui'
+import { decodeCall } from '../lib/abi'
+import { int } from '../lib/format'
+import { debug, labelFor, openFile, shared, toast, useStore, type Label } from '../store'
+import { regressionProof } from './audit-model'
+import { Target } from './tests-sequence'
+import { CONSOLE, VM, findTraces, labeledAddresses, regressionTest, toFrame, type Phase, type Test, type Traces } from './tests-model'
+import { run, useTests } from './tests-state'
+import { exactly, matchFor } from './tests-model'
+
+export const STATUS = {
+  Success: { tone: 'good', word: 'Passed', icon: 'check' },
+  Failure: { tone: 'critical', word: 'Failed', icon: 'cross' },
+  Skipped: { tone: 'warning', word: 'Skipped', icon: 'warning' },
+} as const
+export const StatusBadge = ({ status }: { status: Test['status'] }) => <Badge tone={STATUS[status].tone}>{STATUS[status].word}</Badge>
+export const msText = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms`)
+const shortName = (s: string) => s.split(':').pop()!
+
+export async function openTest(t: Test) {
+  const needle = `function ${t.handler ? 'setUp' : t.fn}(`
+  const hits = await call<{ path: string; line: number }[]>('project.search', { query: needle })
+  // Inherited tests are declared in another file than the suite's.
+  const hit = hits.find((h) => h.path === t.path) ?? hits[0]
+  openFile(hit?.path ?? t.path, hit?.line ?? 1)
+}
+
+async function audit(t: Test, seed?: string) {
+  const { addIssue, addProven } = await import('./audit-state')
+  const issue = { title: `${t.contract}.${t.fn} fails`, description: t.reason ? `The test fails with: ${t.reason}` : '', origin: `test: ${t.contract}.${t.name}` }
+  const itself = { path: t.path, contract: t.contract, test: t.fn, shows: 'fails' as const }
+  // A campaign draws new inputs each time, which may miss the flaw: the proof repeats the ones that failed.
+  // That needs `vm`, so a test contract made with forge-std.
+  const random = (t.kind === 'fuzz' || t.kind === 'invariant') && t.counterexample && shared.find(t.contract)?.abi.some((x) => x.type === 'function' && x.name === 'IS_TEST')
+  if (random) await addProven(issue, (id, testDir) => regressionProof(id, testDir, t, regressionTest(t, seed)), itself)
+  else await addIssue({ ...issue, ...(/^(test|invariant)/.test(t.fn) && { proof: itself }) })
+}
+
+export function Detail({ test: t, result, opts }: { test: Test; result: Record<string, any>; opts: Record<string, unknown> }) {
+  const seed = opts.fuzzSeed as string | undefined
+  const running = useTests((s) => !!s.running || s.campaigning)
+  const busy = useStore((s) => !s.project)
+  const contracts = useStore((s) => s.contracts)
+  const traces = useMemo(() => findTraces(result, t), [result, t])
+  // These addresses exist only inside the test run, so their names must not reach the live chain's.
+  const names = useMemo(() => nameAddresses(traces, t, labeledAddresses(result, t)), [traces, t, result, contracts])
+  const cx = t.counterexample
+  const usedSeed = cx?.calls[0]?.fuzz_seed ?? (t.kind === 'fuzz' || t.kind === 'invariant' ? seed : undefined)
+  return (
+    <LabelScope.Provider value={names}>
+    <div className="pad">
+      <div className="stack">
+        <div className="row">
+          <StatusBadge status={t.status} />
+          <h2 className="tests-title">{t.name}</h2>
+        </div>
+        <div className="muted tests-wrap">{t.contract} · {t.path} · {t.kind} · {msText(t.ms)}{t.gas !== undefined && ` · ${int(t.gas)} gas`}</div>
+        <div className="row">
+          <Button small icon="code" onClick={() => openTest(t)}>Open test</Button>
+          <Button small icon="play" disabled={busy || running} onClick={() => void run(`${t.contract}.${t.fn}`, { ...matchFor([t]), matchPath: t.path })}>Run this test</Button>
+          {t.status === 'Failure' && <Button small icon="shield" title="Record this failure as an audit finding, with this test as its proof" onClick={() => audit(t, usedSeed)}>Add to audit</Button>}
+          {t.status !== 'Skipped' && <Button small icon="bug" disabled={busy || running} title="Run it again and step through its opcodes" onClick={() => debug({ kind: 'test', name: t.name, labels: names, opts: { ...opts, fuzzSeed: usedSeed ?? seed, ...exactly(t) } })}>Debug opcodes</Button>}
+        </div>
+      </div>
+      {t.status === 'Failure' && t.reason && <ErrorBox error={t.reason} />}
+      {t.status === 'Skipped' && t.reason && <div className="note">{t.reason}</div>}
+      {t.predicates && <Predicates test={t} />}
+      {cx && <CounterexampleView test={t} seed={usedSeed} />}
+      {t.status === 'Failure' && !cx && t.kind === 'invariant' && <p className="muted">Forge reported no call sequence: the invariant already fails right after setUp, or the failure was not minimised.</p>}
+      {t.kind === 'fuzz' && (
+        <Section title="Fuzz campaign">
+          <Stats>
+            <Stat label="Runs" value={int(t.runs ?? 0)} sub={t.runs ? undefined : 'failed before completing one'} />
+            <Stat label="Mean gas" value={t.runs ? int(t.mean ?? 0) : '—'} />
+            <Stat label="Median gas" value={t.runs ? int(t.median ?? 0) : '—'} />
+            {usedSeed && <Stat label="Seed" value={<span className="tests-seed"><Hash value={usedSeed} label={false} /></span>} />}
+          </Stats>
+        </Section>
+      )}
+      {t.kind === 'invariant' && <InvariantStats test={t} seed={usedSeed} />}
+      {t.logs.length > 0 && <Section title="Logs"><div className="output">{t.logs.join('\n')}</div></Section>}
+      <TraceView key={t.id} traces={traces} />
+    </div>
+    </LabelScope.Provider>
+  )
+}
+
+function Predicates({ test: t }: { test: Test }) {
+  const held = t.predicates!.filter((p) => p.status === 'Success').length
+  return (
+    <Section title={`Invariants checked in this campaign: ${held} held, ${t.predicates!.length - held} broken`}>
+      <ul className="tests-predicates">
+        {t.predicates!.map((p) => (
+          <li key={p.name}>
+            <Badge tone={p.status === 'Success' ? 'good' : 'critical'}>{p.status === 'Success' ? 'Held' : 'Broken'}</Badge>
+            <span className="mono">{p.name}</span>
+            {p.reason && <span className="muted tests-wrap">{p.reason}</span>}
+          </li>
+        ))}
+      </ul>
+    </Section>
+  )
+}
+
+function InvariantStats({ test: t, seed }: { test: Test; seed?: string }) {
+  const rate = t.calls ? (t.reverts ?? 0) / t.calls : 0
+  const metrics = Object.entries(t.metrics ?? {}).sort((a, b) => b[1].calls - a[1].calls)
+  const discards = metrics.some(([, m]) => m.discards > 0)
+  return (
+    <Section title="Invariant campaign">
+      <Stats>
+        <Stat label="Runs" value={int(t.runs ?? 0)} />
+        <Stat label="Calls" value={int(t.calls ?? 0)} />
+        <Stat label="Reverts" value={int(t.reverts ?? 0)} />
+        <Stat label="Revert rate" value={`${(rate * 100).toFixed(1)}%`} />
+        {seed && <Stat label="Seed" value={<span className="tests-seed"><Hash value={seed} label={false} /></span>} />}
+      </Stats>
+      <Meter label="Revert rate" value={rate} tone={rate > 0.5 ? 'critical' : rate > 0.1 ? 'warning' : 'good'} />
+      {metrics.length > 0 && (
+        <>
+          <div className="muted">Calls per target function</div>
+          <BarChart
+            format={int}
+            rows={metrics.map(([name, m]) => ({
+              label: shortName(name),
+              values: [
+                { value: m.calls, slot: 0, name: 'Calls' },
+                { value: m.reverts, slot: 1, name: 'Reverts' },
+                ...(discards ? [{ value: m.discards, slot: 3, name: 'Discards' }] : []),
+              ],
+            }))}
+          />
+        </>
+      )}
+    </Section>
+  )
+}
+
+function CounterexampleView({ test: t, seed }: { test: Test; seed?: string }) {
+  const cx = t.counterexample!
+  const contracts = useStore((s) => s.contracts)
+  const [shown, setShown] = useState(false)
+  const code = useMemo(() => regressionTest(t, seed), [t, seed])
+  const argsOf = (x: (typeof cx.calls)[number]) => {
+    const known = x.contract_name ? shared.find(shortName(x.contract_name)) : contracts.find((c) => c.name === t.contract)
+    const d = decodeCall(x.calldata, known ? [known] : [])
+    return d?.args ?? (x.args ? [{ name: 'args', type: '', value: x.args }] : [])
+  }
+  const copy = async () => {
+    setShown(true)
+    await navigator.clipboard.writeText(code)
+    toast('info', 'Regression test copied')
+  }
+  return (
+    <Section
+      title="Counterexample"
+      actions={<div className="row">
+        <Button small kind="ghost" aria-expanded={shown} onClick={() => setShown(!shown)}>{shown ? 'Hide code' : 'Show code'}</Button>
+        <Button small icon="copy" onClick={copy}>Copy as regression test</Button>
+      </div>}
+    >
+      {shown && <pre className="output tests-code">{code}</pre>}
+      {cx.sequence ? (
+        <>
+          <div className="muted">
+            {cx.calls.length} call{cx.calls.length === 1 ? '' : 's'} after shrinking{cx.original !== undefined && `, from ${int(cx.original)} originally`}
+          </div>
+          <ol className="tests-steps">
+            {cx.calls.map((x, i) => (
+              <li key={i}>
+                <span className="tests-no">{i + 1}</span>
+                <div>
+                  <div className="tests-wrap mono">
+                    <Target call={x} calls={cx.calls} />.{x.func_name ?? x.calldata.slice(0, 10)}({argsOf(x).map((a) => `${a.name}: ${a.value}`).join(', ')})
+                  </div>
+                  <div className="muted tests-wrap">
+                    from <Hash value={x.sender} />
+                    {Number(x.warp) > 0 && ` · after ${int(BigInt(x.warp!))} s`}
+                    {Number(x.roll) > 0 && ` · after ${int(BigInt(x.roll!))} blocks`}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </>
+      ) : (
+        <KV rows={[
+          ...argsOf(cx.calls[0]).map((a): [React.ReactNode, React.ReactNode] => [<span className="mono">{a.name} <span className="muted">{a.type}</span></span>, <span className="mono">{a.value}</span>]),
+          ['Sender', <Hash value={cx.calls[0].sender} />],
+          ...(seed ? [['Seed', <Hash value={seed} label={false} />] as [React.ReactNode, React.ReactNode]] : []),
+        ]} />
+      )}
+    </Section>
+  )
+}
+
+/** Names every address of a trace: cheatcodes, forge labels, then ABI matches. */
+export function nameAddresses(traces: Traces, t: Test, forgeLabels: Record<string, string>): Labels {
+  const known = shared.known()
+  const names = new Map<string, Label>()
+  const calls = new Map<string, Set<string>>()
+  for (const [, { arena }] of traces) {
+    for (const { trace } of arena) {
+      const a = trace.address.toLowerCase()
+      if (trace.kind.startsWith('CREATE')) {
+        const c = known.find((k) => k.bytecode?.length > 2 && trace.data.startsWith(k.bytecode))
+        if (c) names.set(a, labelFor(c.name, c))
+      } else if (trace.data.length >= 10) {
+        if (!calls.has(a)) calls.set(a, new Set())
+        calls.get(a)!.add(trace.data.slice(0, 10))
+      }
+    }
+  }
+  const selectors = known.map((c) => ({ c, set: new Set(c.abi.filter((i): i is AbiFunction => i.type === 'function').map((i) => toFunctionSelector(i) as string)) }))
+  for (const [a, used] of calls) {
+    if (names.has(a)) continue
+    const hit = selectors.find(({ set }) => [...used].every((s) => set.has(s)))
+    if (hit) names.set(a, labelFor(hit.c.name, hit.c))
+  }
+  // The test contract is what Setup and Execution call into.
+  const root = traces.find(([p]) => p !== 'Deployment')?.[1].arena[0]?.trace.address.toLowerCase()
+  if (root) names.set(root, labelFor(t.contract, shared.find(t.contract)))
+  for (const [a, name] of Object.entries(forgeLabels)) names.set(a.toLowerCase(), { ...names.get(a.toLowerCase()), name })
+  names.set(VM, { name: 'vm', contract: 'Vm' })
+  names.set(CONSOLE, { name: 'console' })
+  return Object.fromEntries(names)
+}
+
+const MAX_TREES = 60
+
+function TraceView({ traces }: { traces: Traces }) {
+  const phases = (['Setup', 'Execution', 'Deployment'] as Phase[]).filter((p) => traces.some(([q]) => q === p))
+  const [picked, setPhase] = useState<Phase>('Execution')
+  const phase = phases.includes(picked) ? picked : phases[0]
+  const frames = useMemo(() => traces.filter(([p]) => p === phase).map(([, a]) => toFrame(a)), [traces, phase])
+
+  if (!phase) return null
+  // The end of a long campaign is what matters.
+  const hidden = Math.max(0, frames.length - MAX_TREES)
+  return (
+    <Section title="Execution trace" actions={<Tabs value={phase} onValue={setPhase} tabs={phases.map((p) => ({ id: p, label: p }))} />}>
+      {hidden > 0 && <div className="muted">Showing the last {MAX_TREES} of {int(frames.length)} calls.</div>}
+      <div className="tests-trace">
+        {frames.slice(hidden).map((f, i) => <CallTree key={`${phase}${i}`} root={f} />)}
+      </div>
+    </Section>
+  )
+}

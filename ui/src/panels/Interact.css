@@ -1,0 +1,29 @@
+.interact [hidden] { display: none; }
+.interact-pickers { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+.interact-pickers > .field { flex: 1 1 150px; }
+.interact-instances li { padding: 0; }
+.interact-instances button { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; width: 100%; text-align: left; padding: 5px 8px; }
+.interact-instances li.on { box-shadow: inset 2px 0 var(--accent); }
+.interact-instances .mono { margin-left: auto; }
+.interact-attach { display: flex; gap: 8px; }
+.interact-fns, .interact-abi { list-style: none; margin: 0; padding: 0; min-width: 0; }
+.interact-abi li { padding: 3px 0; overflow-wrap: anywhere; }
+.interact-fn { border-bottom: 1px solid var(--line); }
+.interact-fn-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 2px; text-align: left; min-width: 0; }
+.interact-fn-head:hover { background: var(--hover); }
+.interact-fn-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.interact-fn-head[aria-expanded=true] .icon:first-child { transform: rotate(90deg); }
+.interact-fn-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 2px 0 12px 20px; }
+.interact-result { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.interact-event { display: grid; gap: 1px; border-left: 2px solid var(--line-strong); padding-left: 8px; overflow-wrap: anywhere; }
+.interact-words { list-style: none; margin: 0; padding: 0; font: 12px/1.5 var(--mono); }
+.interact-words li { display: grid; grid-template-columns: 38px minmax(0, 1fr); column-gap: 8px; padding: 3px 0 3px 8px; border-left: 3px solid var(--line-strong); border-bottom: 1px solid var(--line); }
+.interact-at { color: var(--faint); }
+.interact-hex { overflow-wrap: anywhere; }
+.interact-label { grid-column: 2; color: var(--muted); font: 11.5px var(--sans); overflow-wrap: anywhere; }
+.interact-label b { color: var(--text); font-weight: 600; }
+.interact-words .interact-w-selector { border-left-color: var(--s2); }
+.interact-words .interact-w-head { border-left-color: var(--s1); }
+.interact-words .interact-w-tail { border-left-color: var(--s3); }
+.interact-words .interact-w-offset { border-left-color: var(--s4); }
+.interact-words .interact-w-length { border-left-color: var(--s5); }

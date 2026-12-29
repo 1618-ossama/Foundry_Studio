@@ -1,0 +1,30 @@
+.sto { container-type: inline-size; }
+.sto-pick { min-width: 180px; max-width: 100%; }
+.sto-page { padding: 14px; display: grid; gap: 18px; align-content: start; grid-template-columns: minmax(0, 1fr); }
+.sto-page > .section { border-top: 1px solid var(--line); padding-top: 14px; }
+.sto-time { display: flex; align-items: center; gap: 12px; }
+.sto-main { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr); align-items: start; }
+.sto-detail { border-left: 1px solid var(--line); padding-left: 16px; position: sticky; top: 0; min-width: 0; }
+@container (max-width: 760px) {
+  .sto-main { grid-template-columns: minmax(0, 1fr); }
+  .sto-detail { border-left: 0; padding: 14px 0 0; border-top: 1px solid var(--line); position: static; }
+}
+.sto-slots { display: grid; gap: 8px; }
+.sto-slot { display: grid; grid-template-columns: minmax(28px, auto) minmax(0, 1fr); gap: 10px; }
+.sto-no { font: 12px/24px var(--mono); color: var(--muted); text-align: right; }
+.sto-bar { position: relative; height: 24px; background: var(--bg); border-radius: 3px; background-image: repeating-linear-gradient(90deg, transparent 0 calc(100% / 32 - 1px), var(--line) calc(100% / 32 - 1px) calc(100% / 32)); }
+.sto-seg { position: absolute; top: 0; bottom: 0; min-width: 0; padding: 0 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 11.5px var(--mono); background: var(--raised); border: 1px solid var(--s1); border-radius: 3px; }
+.sto-seg:hover { background: var(--hover); }
+.sto-seg.changed { border-color: var(--accent); background: linear-gradient(rgb(231 102 36 / .28), rgb(231 102 36 / .28)) var(--raised); }
+.sto-seg.on { background: linear-gradient(rgb(51 140 237 / .35), rgb(51 140 237 / .35)) var(--raised); }
+.sto-values { display: flex; flex-wrap: wrap; gap: 0 18px; padding-top: 2px; }
+.sto-values button { display: inline-flex; gap: 6px; align-items: baseline; text-align: left; min-width: 0; }
+.sto-values button:hover code { text-decoration: underline; }
+.sto-values code { font: 12px var(--mono); overflow-wrap: anywhere; min-width: 0; }
+.sto-values .changed code, .sto-flag { color: var(--accent-text); } .sto-flag { font-size: 11px; }
+.sto-wrap { overflow-wrap: anywhere; word-break: break-all; }
+.sto-word { color: var(--faint); } .sto-word mark { background: rgb(51 140 237 / .3); color: var(--text); }
+.sto-lookup .field { flex: 1 1 220px; }
+.sto-hops { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.sto-hops code { display: block; font: 12px var(--mono); overflow-wrap: anywhere; }
+.sto-raw td { overflow-wrap: anywhere; word-break: break-all; }

@@ -1,0 +1,6 @@
+.node-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); align-items: start; }
+.node-controls { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); border: 0; margin: 0; padding: 0; min-width: 0; border-top: 1px solid var(--line); padding-top: 14px; }
+.node-controls:disabled .section { opacity: .55; }
+.node-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.node-item-actions { flex: none; flex-wrap: nowrap; }
+.node-url { flex: 1 1 0; min-width: 0; }

@@ -1,0 +1,29 @@
+{
+  "kind": "script",
+  "title": "The swap",
+  "topic": "access",
+  "level": 2,
+  "brief": "You and Bob swap coins on two chains. You chose a secret and gave Bob only its hash. Each of you locked coins for the other behind that hash, and this is Bob's coin, waiting for you.\n\nWhen you claim it, your secret appears on this chain. Bob reads it and claims yours on the other chain, before you can take your coins back there. The other chain's lock accepts a secret of exactly 32 bytes. Bob wrote the script below.",
+  "goal": "Take Bob's coin in a way that leaves Bob unable to take yours.",
+  "hints": [
+    "Compare what the two locks ask of the secret.",
+    "Your secret is not 32 bytes long. Which of the two chains notices?",
+    "This script only checks the hash. Claim with your secret as it is: the other chain will refuse it from Bob."
+  ],
+  "situation": {
+    "height": 900000,
+    "age": 10,
+    "value": 5000000
+  },
+  "keys": {
+    "you": "You",
+    "bob": "Bob"
+  },
+  "secrets": {
+    "secret": {
+      "text": "correct horse battery staple, correct horse battery staple, correct horse batter",
+      "known": true,
+      "note": "your secret, which you chose yourself"
+    }
+  }
+}

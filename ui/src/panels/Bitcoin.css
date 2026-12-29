@@ -1,0 +1,18 @@
+.btc-people { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+.btc-person { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; display: grid; gap: 4px; align-content: start; }
+.btc-person > strong { font-size: 18px; }
+.btc-flow { height: 420px; border: 1px solid var(--line); border-radius: 6px; }
+.btc-coin { display: grid; grid-template-columns: 18px 120px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.btc-coin .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btc-out { display: grid; grid-template-columns: minmax(0, 2fr) minmax(90px, 1fr) auto; gap: 8px; align-items: end; }
+.btc-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.btc-hex { max-height: 130px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+.btc-new { max-width: 720px; }
+.btc-script { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(0, 2fr); gap: 16px; }
+.btc-script > ol { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.btc-script > ol small { display: block; padding: 6px 10px 2px; color: var(--faint); }
+.btc-script > ol button { width: 100%; text-align: left; padding: 3px 10px; font: 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btc-script > ol button:hover { background: var(--hover); } .btc-script > ol button[aria-current] { background: var(--hover); box-shadow: inset 2px 0 var(--accent); }
+.btc-script > ol .skipped { color: var(--faint); text-decoration: line-through; } .btc-script > ol .failed { color: var(--critical-text); }
+.btc-stacks { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.btc-stack { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; } .btc-stack li { border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; overflow: hidden; text-overflow: ellipsis; } .btc-stack .fresh { border-color: var(--accent); }

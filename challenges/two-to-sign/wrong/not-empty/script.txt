@@ -1,0 +1,5 @@
+# A payment needs the customer (you) and the bank's fraud check.
+# Both results are dealt with here, so that one item is left at the end.
+OP_SIZE OP_0NOTEQUAL OP_VERIFY
+<pub:bank> OP_CHECKSIG OP_DROP
+<pub:you> OP_CHECKSIG

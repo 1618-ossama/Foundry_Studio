@@ -1,0 +1,13 @@
+{
+  "title": "Fair price",
+  "topic": "oracle",
+  "level": 2,
+  "brief": "`Lender` lends USD against GEM: up to half of what the deposited GEM is worth. It takes the price from `Pool`, where anybody can trade GEM for USD, so it needs nobody to report prices. The pool has held a price of 10 USD per GEM for a long time.\n\nA flash lender nearby lends any amount of USD for the length of one call.",
+  "goal": "You start with 200 GEM, worth 2,000 USD. End with GEM and USD worth at least 2,500 USD at 10 USD per GEM, at the lender's expense.",
+  "hints": [
+    "Where does the lender learn what your GEM is worth, and who can influence that?",
+    "A trade changes the pool's reserves, and with them its price. How long does the changed price have to last for the lender to act on it?",
+    "You do not need money of your own to move the price: the flash lender's is enough, as long as you can give it back before the call ends.",
+    "In one call: borrow USD, buy GEM from the pool, borrow from the lender against your GEM at the raised price, sell what you bought, repay the flash loan."
+  ]
+}

@@ -1,0 +1,13 @@
+.fz { display: flex; flex-direction: column; gap: 14px; height: 100%; overflow: auto; }
+.fz > * { flex: none; }
+.fz-text { max-width: 90ch; margin: 0; }
+.fz-choice { width: 150px; display: flex; }
+.fz-number { width: 112px; display: flex; }
+.fz-programs { display: flex; flex-direction: column; gap: 6px; }
+.fz-install { overflow-wrap: anywhere; min-width: 0; user-select: all; }
+.fz-charts { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); }
+.fz-charts:empty { display: none; }
+.fz-chart { min-width: 0; }
+.fz-tests { list-style: none; margin: 0; padding: 0; }
+.fz-tests > li { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.fz-broken { padding: 6px 0 4px; }

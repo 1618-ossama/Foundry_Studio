@@ -1,0 +1,12 @@
+{
+  "title": "Room to grow",
+  "topic": "upgrades",
+  "level": 2,
+  "brief": "`Safe` keeps ether for many people: you can deposit for yourself or for somebody else, and withdraw what is yours. It also shows who was last credited, for the front page of its site. A deposit of nothing is allowed.\n\nIt is used through `Proxy`, which holds the ether and the records, so that the admin can replace the logic later without anybody having to move.\n\nBoth contracts are part of the audit, and you may change either of them.",
+  "goal": "You start with 1 ether. End with all the ether that others have in the safe.",
+  "hints": [
+    "The safe runs as borrowed code. Whose storage does it write to?",
+    "Storage has no names, only numbered slots, given out in the order the variables are declared. Lay the two contracts side by side.",
+    "`lastDepositor` and the proxy's `admin` share a slot. Make a deposit, then see what the admin is allowed to do."
+  ]
+}

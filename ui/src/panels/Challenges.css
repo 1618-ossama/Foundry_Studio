@@ -1,0 +1,11 @@
+.chl { max-width: 900px; }
+.chl-text { max-width: 74ch; }
+.chl-stage { border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.chl-stage > header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.chl-list { list-style: none; margin: 0; padding: 0; } .chl-list li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 2px 0; overflow-wrap: anywhere; }
+.chl-list .good { color: var(--good-text); } .chl-list .bad { color: var(--critical-text); }
+.chl-hints { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.chl-kind { font-size: 10.5px; color: var(--muted); border: 1px solid var(--line-strong); border-radius: 4px; padding: 0 4px; }
+.chl-script { margin: 0; padding: 10px 12px; font: 12px/1.6 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chl-fields { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); align-items: start; }
+.chl-code { height: 340px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }

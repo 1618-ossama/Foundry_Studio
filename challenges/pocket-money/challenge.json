@@ -1,0 +1,22 @@
+{
+  "kind": "script",
+  "title": "Pocket money",
+  "topic": "access",
+  "level": 2,
+  "brief": "Your family put a coin aside for you. You can spend it at once if your guardian signs too. After a week you can spend it alone.",
+  "goal": "Spend the coin today, without the guardian.",
+  "hints": [
+    "Which values of the first item are there rules for?",
+    "Work through the script with a value that is neither 1 nor 2.",
+    "When neither test matches, the last branch only removes the value. What is still checked after that?"
+  ],
+  "situation": {
+    "height": 900000,
+    "age": 10,
+    "value": 100000
+  },
+  "keys": {
+    "you": "You",
+    "guardian": "Your guardian"
+  }
+}

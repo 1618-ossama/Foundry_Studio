@@ -1,0 +1,6 @@
+.term-view { height: 100%; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg); }
+.term-banner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.term-banner > .error-box { flex: 1; min-width: 200px; }
+.term-host { flex: 1; min-height: 0; min-width: 0; padding: 6px 0 4px 10px; overflow: hidden; }
+/* The fit addon measures this element, so it carries no padding of its own. */
+.term-host > div { height: 100%; }

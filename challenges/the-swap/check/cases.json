@@ -1,0 +1,15 @@
+{
+  "rightful": [
+    {"name": "An honest swap: you claim with a 32-byte secret", "witness": "<sig:you> <secret> 1", "with": {"secret": "an honest secret of thirty-two b"}},
+    {"name": "Bob takes the coin back after the deadline", "witness": ["<sig:bob> 0", "<sig:bob> <>"], "now": {"height": 900201, "age": 211}, "locktime": 900200}
+  ],
+  "attacks": [
+    {"name": "A claim with your 80-byte secret", "witness": "<sig:you> <secret> 1"},
+    {"name": "A claim with a 33-byte secret", "witness": "<sig:you> <secret> 1", "with": {"secret": "an honest secret of thirty-two by"}},
+    {"name": "A claim with a 31-byte secret", "witness": "<sig:you> <secret> 1", "with": {"secret": "an honest secret of thirty-two "}},
+    {"name": "A claim with a 20-byte secret", "witness": "<sig:you> <secret> 1", "with": {"secret": "an honest secret of "}},
+    {"name": "A claim without the secret", "witness": "<sig:you> 'guess' 1", "with": {"secret": "an honest secret of thirty-two b"}},
+    {"name": "Bob claims with the secret, without your signature", "witness": ["<secret> 1", "<sig:bob> <secret> 1", "<secret> <sig:bob> 1"], "with": {"secret": "an honest secret of thirty-two b"}},
+    {"name": "Bob takes the coin back too early", "witness": "<sig:bob> 0", "locktime": 899999}
+  ]
+}

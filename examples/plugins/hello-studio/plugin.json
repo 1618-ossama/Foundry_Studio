@@ -1,0 +1,43 @@
+{
+  "name": "Hello Studio",
+  "version": "1.1.0",
+  "description": "A command, a lesson, a view and two trace decoders, as a starting point for your own plugin.",
+  "views": [{ "id": "balances", "title": "Balances", "file": "balances.html" }],
+  "decoders": [
+    {
+      "name": "WETH9",
+      "addresses": ["0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"],
+      "abi": [
+        "function deposit() payable",
+        "function withdraw(uint256 wad)",
+        "event Deposit(address indexed dst, uint256 wad)",
+        "event Withdrawal(address indexed src, uint256 wad)"
+      ]
+    },
+    { "name": "Multicall3", "addresses": ["0xcA11bde05977b3631167028862bE2a173976CA11"], "abi": ["function getBlockNumber() view returns (uint256 blockNumber)"] }
+  ],
+  "commands": [
+    {
+      "title": "Function selector",
+      "tool": "cast",
+      "args": ["sig", "${signature}"],
+      "inputs": [{ "name": "signature", "label": "Function signature", "default": "transfer(address,uint256)" }]
+    }
+  ],
+  "lessons": [
+    {
+      "id": "hello",
+      "topic": "Plugins",
+      "title": "Hello, EVM",
+      "summary": "Return a number from four lines of bytecode.",
+      "steps": [
+        {
+          "title": "Return a value",
+          "text": "`MSTORE` puts a word in memory and `RETURN` hands it to the caller.",
+          "widget": { "kind": "program", "asm": "PUSH 42\nPUSH 0\nMSTORE\nPUSH 32\nPUSH 0\nRETURN" },
+          "check": { "question": "What number is returned?", "key": "return" }
+        }
+      ]
+    }
+  ]
+}

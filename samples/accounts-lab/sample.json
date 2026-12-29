@@ -1,0 +1,1 @@
+{ "title": "Accounts and rollups lab", "description": "A contract account, operations that somebody else sends, delegation with EIP-7702 and a small optimistic rollup. Reduced versions for learning, not for real use." }

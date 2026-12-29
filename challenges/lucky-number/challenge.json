@@ -1,0 +1,13 @@
+{
+  "title": "Lucky number",
+  "topic": "chance",
+  "level": 1,
+  "brief": "`LuckyNumber` is a game against the house. Put down 1 ether with `play` and a number from 1 to 10. `settle` then draws the number, and a right guess is worth 8 ether, which you collect with `withdraw`.\n\nThe number is drawn only when the bet is settled, so nobody knows it while bets are being made.",
+  "goal": "You start with 1 ether and the house has 35. End with at least 36: all of it, without depending on luck. Blocks may pass while you do it.",
+  "hints": [
+    "Where does the number come from? Look at each thing that goes into it.",
+    "Could a contract of yours know these things too, at the moment it acts?",
+    "All of them can be read inside a transaction. The draw can be worked out before you commit to anything.",
+    "From one contract: work out the number for this block, play it, settle at once. Five wins empty the house."
+  ]
+}

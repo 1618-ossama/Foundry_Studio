@@ -1,0 +1,5 @@
+# The club's account. Alice, Bob and the treasurer (you) each hold a key.
+# The spender says how many signatures follow: two of us, or all three.
+OP_DUP 0 OP_GREATERTHAN OP_VERIFY
+<pub:alice> <pub:bob> <pub:you>
+3 OP_CHECKMULTISIG

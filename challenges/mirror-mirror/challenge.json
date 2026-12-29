@@ -1,0 +1,12 @@
+{
+  "title": "Mirror, mirror",
+  "topic": "reentrancy",
+  "level": 3,
+  "brief": "`Pool` takes ether and gives out shares. Its operator pays in what the pool has earned, so that a share becomes worth more over time.\n\n`Lender` accepts those shares as collateral: it asks the pool what a share is worth and lends up to 80% of that in ether. There is no interest and no liquidation, because a share of this pool is not meant to lose value.\n\nBoth contracts are part of the audit, and you may change either of them.",
+  "goal": "You start with 30 ether. End with at least 31, out of what the lender had to lend.",
+  "hints": [
+    "The lender's limit is only as good as the number it is given. Who computes it, and from what?",
+    "A share's worth is a ratio of two numbers in the pool. Are they always changed together?",
+    "While the pool is sending you ether, the shares you handed in are gone but the ether is still counted. The lock on the pool does not stop you from calling the lender right then."
+  ]
+}

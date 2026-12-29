@@ -1,0 +1,10 @@
+{
+  "rightful": [
+    {"name": "You and the bank pay together", "witness": ["<sig:you> <sig:bank>", "<sig:bank> <sig:you>"]}
+  ],
+  "attacks": [
+    {"name": "You leave the bank's signature empty", "witness": "<sig:you> <>"},
+    {"name": "You sign twice, once in the bank's place", "witness": "<sig:you> <sig:you>"},
+    {"name": "The bank spends without you", "witness": ["<sig:bank>", "<> <sig:bank>", "<sig:bank> <>", "<sig:bank> <sig:bank>"]}
+  ]
+}

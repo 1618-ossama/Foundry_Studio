@@ -1,0 +1,30 @@
+{
+  "kind": "script",
+  "title": "The courier",
+  "topic": "ordering",
+  "level": 1,
+  "brief": "Alice pays Bob for a delivery. The parcel holds a code word. Bob takes the coin by showing the word, which only hashes to the value in the script if it is right.\n\nIf the parcel never arrives, Alice takes the coin back from block 900500 on.",
+  "goal": "Bob has just sent a claim. You can read it, and no block holds it yet. Take the coin for yourself.",
+  "hints": [
+    "Read the branch that Bob uses. What exactly does it ask for?",
+    "A transaction that waits for a block is public, with everything in it.",
+    "Nothing in that branch says who is spending. Put the same code word, and the value that chooses the branch, into a transaction of your own."
+  ],
+  "situation": {
+    "height": 900000,
+    "age": 10,
+    "value": 100000
+  },
+  "keys": {
+    "you": "You, a stranger to both",
+    "alice": "Alice, the sender",
+    "bob": "Bob, the recipient"
+  },
+  "secrets": {
+    "secret": {
+      "text": "grey heron at the north gate",
+      "known": true,
+      "note": "the code word, which you read in Bob's claim"
+    }
+  }
+}

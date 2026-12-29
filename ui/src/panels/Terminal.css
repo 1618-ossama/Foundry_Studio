@@ -1,0 +1,7 @@
+.shell-tabs { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.shell-tab { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 5px; color: var(--muted); }
+.shell-tab.on { background: var(--raised); border-color: var(--line-strong); color: var(--text); }
+.shell-tab > [role=tab] { padding: 2px 4px 2px 9px; white-space: nowrap; }
+.shell-note { font-size: 11.5px; overflow-wrap: anywhere; min-width: 0; }
+.shell-stage { flex: 1; min-height: 0; position: relative; }
+.shell-pane { height: 100%; }

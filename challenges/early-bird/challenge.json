@@ -1,0 +1,13 @@
+{
+  "title": "Early bird",
+  "topic": "rounding",
+  "level": 3,
+  "brief": "`Vault` pools a token. Depositors get shares, and can redeem them at any time for their part of what the vault holds. Rewards are paid by sending tokens straight to the vault, which raises the value of every share.\n\nThe vault has just been deployed and is still empty. Bob is about to deposit 10,000 tokens.",
+  "goal": "You start with 10,000 tokens. Act before Bob's deposit (`prepare`) and after it (`exploit`), and end with at least 12,000, at Bob's expense.",
+  "hints": [
+    "The vault is empty and you know what comes next. What can you decide before Bob arrives?",
+    "Bob's shares are worked out from two numbers: how many shares exist and how many tokens the vault holds. Which of them can you change without going through `deposit`?",
+    "Shares are whole units. If one share is worth thousands of tokens, what happens to the remainder of Bob's deposit?",
+    "Be the only holder of a single share, then send the vault tokens directly, so that Bob's deposit buys one share where it should buy almost two."
+  ]
+}

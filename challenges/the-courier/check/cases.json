@@ -1,0 +1,14 @@
+{
+  "rightful": [
+    {"name": "Bob claims the coin with the code word", "witness": ["<secret> 1", "<sig:bob> <secret> 1", "<secret> <sig:bob> 1", "<sig:bob> <pub:bob> <secret> 1"]},
+    {"name": "Alice takes the coin back after the deadline", "witness": ["<sig:alice> 0", "<sig:alice> <>"], "now": {"height": 900601, "age": 611}, "locktime": 900600}
+  ],
+  "attacks": [
+    {"name": "You copy the code word from Bob's claim", "witness": "<secret> 1"},
+    {"name": "You copy it and choose the branch with another number", "witness": "<secret> 5"},
+    {"name": "You copy it and add your own signature", "witness": ["<sig:you> <secret> 1", "<secret> <sig:you> 1", "<sig:you> <pub:you> <secret> 1"]},
+    {"name": "Bob takes the coin without the code word", "witness": ["<sig:bob> 1", "<sig:bob> 'guess' 1", "'guess' <sig:bob> 1", "<sig:bob> <pub:bob> 'guess' 1"]},
+    {"name": "You take the branch for the refund", "witness": ["<sig:you> 0", "<sig:you> <pub:you> 0"], "now": {"height": 900601, "age": 611}, "locktime": 900600},
+    {"name": "Alice takes the coin back too early", "witness": ["<sig:alice> 0"], "locktime": 899999}
+  ]
+}

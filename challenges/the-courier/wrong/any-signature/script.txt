@@ -1,0 +1,9 @@
+OP_IF
+    # The recipient shows the code word.
+    OP_SHA256 <sha256:secret> OP_EQUALVERIFY
+    OP_CHECKSIG
+OP_ELSE
+    # From block 900500 on, the sender can take the money back.
+    900500 OP_CHECKLOCKTIMEVERIFY OP_DROP
+    <pub:alice> OP_CHECKSIG
+OP_ENDIF

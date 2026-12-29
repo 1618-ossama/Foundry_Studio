@@ -1,0 +1,12 @@
+{
+  "title": "First come",
+  "topic": "upgrades",
+  "level": 1,
+  "brief": "`VaultFactory` gives everybody a personal vault. Each vault is a small clone that runs the code of one shared `Vault`, and its address is known from its owner's address before it exists, so people can be paid into a vault they have not opened yet.\n\nOpening takes two steps: `create`, then `initialize`.",
+  "goal": "You start with nothing. End up holding ether that was meant for somebody else's vault.",
+  "hints": [
+    "Who is allowed to call each of the two steps?",
+    "Bob has been paid into a vault that does not exist yet. What decides who will own it?",
+    "Create Bob's vault yourself, then initialise it with your own address as owner."
+  ]
+}

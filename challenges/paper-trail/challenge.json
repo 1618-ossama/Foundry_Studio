@@ -1,0 +1,12 @@
+{
+  "title": "Paper trail",
+  "topic": "signatures",
+  "level": 2,
+  "brief": "`GrantFund` pays grants. Its manager does not send transactions: they sign a voucher off chain that names a recipient and an amount, and the recipient hands it in with `claim`. A voucher is good for one payment.\n\nThe manager runs two such funds, one for research and one for events.",
+  "goal": "The manager has signed you one voucher, for 1 ether from the research fund. End with more than 1 ether.",
+  "hints": [
+    "What exactly did the manager sign? List what the signed message says, then what it does not say.",
+    "How does the fund recognise a voucher it has already paid? Is that the same thing as recognising the signature bytes?",
+    "Nothing in the message names a fund, so the events fund accepts it too. And for every signature (r, s, v) there is a second one over the same message: replace s by the curve order minus s, and switch v between 27 and 28."
+  ]
+}

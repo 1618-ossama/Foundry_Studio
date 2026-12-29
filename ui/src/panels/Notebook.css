@@ -1,0 +1,11 @@
+.nb-items, .nb-chain { list-style: none; margin: 0; padding: 0; min-width: 0; }
+.nb-items > li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.nb-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.nb-head > b { min-width: 1.4em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.nb-what { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.nb-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.nb-chain { max-height: 280px; overflow: auto; }
+.nb-chain > li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.nb-preview { max-height: 180px; overflow: auto; border-left: 2px solid var(--line-strong); padding-left: 10px; }
+.nb-files { margin: 4px 0 0; padding-left: 16px; }
+.nb-path { overflow-wrap: anywhere; }

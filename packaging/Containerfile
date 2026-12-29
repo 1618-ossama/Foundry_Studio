@@ -1,0 +1,92 @@
+# Build environment for the AppImage. Ubuntu 22.04 is deliberate: an AppImage runs on
+# any distro whose glibc is at least as new as the one it was linked against.
+# Node, rustup and the Foundry source are version-pinned and checksum-verified. The Rust toolchain's version
+# is pinned and rustup checks it against that release's manifest. Ubuntu packages come from a dated snapshot
+# of the archive on x86-64 (APT_SNAPSHOT below) and are whatever 22.04 offers that day otherwise; a build
+# records their versions next to the AppImage. Stages build in parallel.
+# For x86-64 and aarch64; the multi-arch base image is pinned by digest.
+# `full` for the AppImage with Foundry inside, which has to list what is in it. That takes ten minutes and
+# 1.5 GB of downloads the first time, so the slim one does without.
+ARG FOUNDRY_NOTICES=slim
+ARG BASE=docker.io/library/ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+FROM ${BASE} AS fetch
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils
+
+FROM fetch AS node
+ARG NODE_VERSION=22.12.0
+ARG NODE_SHA256_X86_64=22982235e1b71fa8850f82edd09cdae7e3f32df1764a9ec298c72d25ef2c164f
+ARG NODE_SHA256_AARCH64=8cfd5a8b9afae5a2e0bd86b0148ca31d2589c0ea669c2d0b11c132e35d90ed68
+RUN case "$(uname -m)" in x86_64) arch=x64 sha=${NODE_SHA256_X86_64} ;; aarch64) arch=arm64 sha=${NODE_SHA256_AARCH64} ;; *) echo "Unsupported architecture" >&2; exit 1 ;; esac \
+  && curl -fsSL -o /node.tar.xz https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-$arch.tar.xz \
+  && echo "$sha  /node.tar.xz" | sha256sum -c - \
+  && mkdir /node && tar -xJf /node.tar.xz -C /node --strip-components=1
+
+FROM fetch AS rust
+ARG RUSTUP_VERSION=1.28.2
+ARG RUSTUP_SHA256_X86_64=20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c
+ARG RUSTUP_SHA256_AARCH64=e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47f841c
+ARG RUST_VERSION=1.94.0
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+RUN case "$(uname -m)" in x86_64) sha=${RUSTUP_SHA256_X86_64} ;; aarch64) sha=${RUSTUP_SHA256_AARCH64} ;; *) echo "Unsupported architecture" >&2; exit 1 ;; esac \
+  && curl -fsSL -o /rustup-init https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/$(uname -m)-unknown-linux-gnu/rustup-init \
+  && echo "$sha  /rustup-init" | sha256sum -c - \
+  && chmod +x /rustup-init \
+  && /rustup-init -y --no-modify-path --profile minimal --default-toolchain ${RUST_VERSION}
+
+# Which crates are compiled into the four programs of the bundled Foundry, for the licence notices.
+# Only /foundry-crates.json reaches the final image. To move on: FOUNDRY_VERSION (as in foundry.sha256), the
+# commit its tag points to, the hash of that commit's archive, and the features its release.yml builds with.
+FROM fetch AS foundry-full
+ARG FOUNDRY_COMMIT=a85487150c92bfc121bd8e574288c60373253c0c
+ARG FOUNDRY_SOURCE_SHA256=94ffcc3a810085f77dbfdcb5093f3c19728efbedd9b65e1fd3e441b2ba13ad56
+ARG FOUNDRY_FEATURES=aws-kms,gcp-kms,turnkey,cli,asm-keccak,js-tracer,base,monad,optimism
+RUN apt-get update && apt-get install -y --no-install-recommends git python3
+COPY --from=rust /opt /opt
+# git itself fetches the large repositories Foundry depends on far faster than the library in cargo.
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:/usr/bin:/bin CARGO_NET_GIT_FETCH_WITH_CLI=true
+RUN curl -fsSL -o /foundry.tar.gz https://github.com/foundry-rs/foundry/archive/${FOUNDRY_COMMIT}.tar.gz \
+  && echo "${FOUNDRY_SOURCE_SHA256}  /foundry.tar.gz" | sha256sum -c - \
+  && mkdir /foundry && tar -xzf /foundry.tar.gz -C /foundry --strip-components=1
+# Foundry's release adds jemalloc everywhere but on aarch64 Linux.
+RUN features=${FOUNDRY_FEATURES} && { [ "$(uname -m)" != x86_64 ] || features=$features,jemalloc; } \
+  && cargo metadata --format-version 1 --locked --manifest-path /foundry/Cargo.toml \
+       --filter-platform "$(uname -m)-unknown-linux-gnu" --no-default-features --features "$features" > /metadata.json
+ARG FOUNDRY_VERSION=v1.11.0
+COPY crates.py /crates.py
+RUN python3 -I /crates.py --source /foundry --metadata /metadata.json --out /foundry-crates.json \
+      --version ${FOUNDRY_VERSION} --commit ${FOUNDRY_COMMIT} --sha256 ${FOUNDRY_SOURCE_SHA256} forge cast anvil chisel
+
+FROM fetch AS foundry-slim
+RUN echo '{}' > /foundry-crates.json
+
+FROM foundry-${FOUNDRY_NOTICES} AS foundry
+
+FROM ${BASE}
+ENV DEBIAN_FRONTEND=noninteractive
+# The Ubuntu packages as the archive was at this time, so that the image can be built again. Move it on for
+# security updates of the libraries that ship (WebKitGTK above all): check before every release. "" takes
+# what the archive offers today. Only for x86-64: the snapshot of the arm64 archive has not been tried.
+ARG APT_SNAPSHOT=20261227T000000Z
+# The snapshot is served over HTTPS only, and the base image has no certificates yet.
+COPY --from=fetch /etc/ssl/certs/ca-certificates.crt /tmp/snapshot-ca.crt
+RUN if [ -n "$APT_SNAPSHOT" ] && [ "$(uname -m)" = x86_64 ]; then \
+      sed -i -E "s#http://(archive|security)\.ubuntu\.com/ubuntu/?#https://snapshot.ubuntu.com/ubuntu/$APT_SNAPSHOT/#" /etc/apt/sources.list \
+      && printf 'Acquire::https::CaInfo "/tmp/snapshot-ca.crt";\nAcquire::Retries "5";\n' > /etc/apt/apt.conf.d/80snapshot; \
+    fi
+# The upgrade is for the libraries the base image already has: they ship too, and the archive only offers the
+# source of current versions (scripts/collect-sources.sh).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
+      build-essential ca-certificates curl wget file git pkg-config xz-utils unzip \
+      libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libssl-dev libxdo-dev \
+      libayatana-appindicator3-dev desktop-file-utils xdg-utils patchelf \
+      xvfb dbus-x11 imagemagick webkit2gtk-driver
+# For assembling the image (packaging/appimage.py). A layer of its own: the one above is large.
+RUN apt-get update && apt-get install -y --no-install-recommends python3 squashfs-tools zsync
+COPY --from=node /node /usr/local
+COPY --from=rust /opt /opt
+# APPIMAGE_EXTRACT_AND_RUN: linuxdeploy is itself an AppImage and containers have no FUSE.
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
+    APPIMAGE_EXTRACT_AND_RUN=1
+WORKDIR /work
+# Last, as it is what differs between the two.
+COPY --from=foundry /foundry-crates.json /usr/local/share/foundry-crates.json

@@ -1,0 +1,12 @@
+{
+  "title": "Trusted friend",
+  "topic": "access",
+  "level": 3,
+  "brief": "`CoopFund` is the till of a cooperative. Members deposit ether, withdraw it, and pay others from their balance; a payment can tell the receiving contract who paid and why, through whichever function that contract provides.\n\nSponsors also donate to a reserve. Only the fund itself may hand out the reserve or change who sits on the council, and it does so once two of the three councillors have agreed.",
+  "goal": "You start with nothing and are neither member nor councillor. End up with ether of your own, taken from the fund.",
+  "hints": [
+    "Which functions trust the caller because of who it is? Is there a way to get that caller to act for you?",
+    "`pay` makes the fund call an address you choose, with a function you choose. Look at what arguments it passes along.",
+    "Let the fund pay nothing to itself, naming `grant` as the function to notify. The note becomes the amount."
+  ]
+}

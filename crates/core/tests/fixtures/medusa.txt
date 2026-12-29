@@ -1,0 +1,51 @@
+[1m[32m⇾[0m[0m [1mReading the configuration file at: [1mr.json[0m[0m
+⇾ Compiling targets with crytic-compile
+⇾ Running command:
+crytic-compile /tmp/s/u --export-format solc --foundry-ignore-compile --foundry-build-info-directory /tmp/s/ubi --foundry-out-directory /tmp/s/uout
+⇾ Finished compiling targets in 0s
+⇾ artifacts: Medusa is running against a new set of build artifacts
+⇾ Running with a timeout of 4 seconds
+⇾ Setting up test chain
+⇾ Finished setting up test chain
+⇾ Creating corpus...
+⇾ Fuzzing with 2 workers
+⇾ [NOT STARTED] Property Test: R.property_fine()
+⇾ [NOT STARTED] Property Test: R.property_small()
+⇾ fuzz: elapsed:       0s, calls:          0 (     0/sec), seq/s:      0, branches:      3, corpus:     0, failures: 0/0, gas/s:            0
+⇾ [Worker 1] Shrinking call sequence for Property Test: R.property_small() with 5 call(s)
+⇾ [Worker 0] Shrinking call sequence for Property Test: R.property_small() with 6 call(s)
+⇾ [Worker 1] Shrinking complete after 5000 attempts (limit: 5000)
+⇾ [FAILED] Property Test: R.property_small()
+Test for method "R.property_small()" failed after the following call sequence:
+[Call Sequence]
+1) R.add(uint256)(48069069135995927386126184478707658970207236714344230999) (block=2, time=2, gas=12500000, gasprice=0, value=0, sender=0x20000)
+2) R.add(uint256)(100433627766186892221372630771322662657637687111424552207999) (block=2, time=2, gas=12500000, gasprice=0, value=0, sender=0x10000)
+[Execution Trace]
+ => [call] R.add(uint256)(100433627766186892221372630771322662657637687111424552207999) (addr=0xA647ff3c36cFab592509E13860ab8c4F28781a66, value=0, sender=0x10000)
+	 => [return ()]
+
+[Property Test Execution Trace]
+[Execution Trace]
+ => [call] R.property_small()() (addr=0xA647ff3c36cFab592509E13860ab8c4F28781a66, value=0, sender=0x10000)
+	 => [return (false)]
+
+⇾ [Worker 0] Shrinking complete after 5000 attempts (limit: 5000)
+⇾ fuzz: elapsed:       3s, calls:      82839 ( 27607/sec), seq/s:    920, branches:     34, corpus:     1, failures: 2/2762, gas/s:    755017803
+⇾ Fuzzer stopped, test results follow below ...
+⇾ [PASSED] Property Test: R.property_fine()
+⇾ [FAILED] Property Test: R.property_small()
+Test for method "R.property_small()" failed after the following call sequence:
+[Call Sequence]
+1) R.add(uint256)(12388176923202319427847238480842747330935292421658478350996) (block=2, time=2, gas=12500000, gasprice=0, value=0, sender=0x20000)
+2) R.add(uint256)(9076867862178802190284063295085538155514183798855274997) (block=2, time=2, gas=12500000, gasprice=0, value=0, sender=0x10000)
+[Execution Trace]
+ => [call] R.add(uint256)(9076867862178802190284063295085538155514183798855274997) (addr=0xA647ff3c36cFab592509E13860ab8c4F28781a66, value=0, sender=0x10000)
+	 => [return ()]
+
+[Property Test Execution Trace]
+[Execution Trace]
+ => [call] R.property_small()() (addr=0xA647ff3c36cFab592509E13860ab8c4F28781a66, value=0, sender=0x10000)
+	 => [return (false)]
+
+⇾ Test summary: 1 test(s) passed, 1 test(s) failed
+⇾ lcov report(s) saved to: rc/coverage/lcov.info

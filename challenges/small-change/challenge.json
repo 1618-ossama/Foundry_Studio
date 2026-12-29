@@ -1,0 +1,13 @@
+{
+  "title": "Small change",
+  "topic": "rounding",
+  "level": 1,
+  "brief": "`GrainStore` sells grain for ether and buys it back at the same price. A sack of 1000 grams costs 0.1 ether, and customers may buy and sell any number of grams.\n\nWhat customers have paid stays in the store, so that they can sell their grain back.",
+  "goal": "You start with 1 ether. End with at least 1.5 ether, taken from what other customers have paid.",
+  "hints": [
+    "Compare what you pay for some grain with what the store pays you for the same grain.",
+    "Both are the same price per gram on paper. Is it calculated the same way? Try amounts that are not a whole number of sacks.",
+    "Division of integers drops the remainder. In one of the two calculations it happens before the multiplication.",
+    "Buying 999 grams costs nothing, and 1999 grams cost as much as 1000. Sell them back, and do it again."
+  ]
+}

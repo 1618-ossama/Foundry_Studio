@@ -1,0 +1,14 @@
+.locks-text { max-width: 720px; }
+.locks-coin { overflow-wrap: anywhere; }
+.locks-script, .locks-ways, .locks-witness { list-style: none; margin: 0; padding: 0; }
+.locks-script li, .locks-witness li { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 2px 0; }
+.locks-script code { flex: 0 1 240px; min-width: 0; }
+.locks-script span { flex: 1 1 200px; }
+.locks-witness span { flex: 0 1 170px; }
+.locks-witness code { flex: 1 1 260px; min-width: 0; }
+.locks-script code, .locks-witness code { overflow-wrap: anywhere; }
+.locks-ways > li { padding: 10px 0; border-top: 1px solid var(--line); }
+.locks-way { display: flex; gap: 12px; align-items: start; justify-content: space-between; }
+.locks-result { margin-top: 6px; padding-left: 12px; border-left: 2px solid var(--line); }
+.locks-scroll { overflow-x: auto; }
+.locks .tabs { flex-wrap: wrap; }

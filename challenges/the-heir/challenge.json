@@ -1,0 +1,22 @@
+{
+  "kind": "script",
+  "title": "The heir",
+  "topic": "chance",
+  "level": 3,
+  "brief": "Alice's savings are in this coin, created in block 900000. Alice can spend it at any time. In case something happens to Alice, you can spend it as the heir, two years (105120 blocks) after it was created.",
+  "goal": "Take the savings now, 40000 blocks in, while Alice is alive and well.",
+  "hints": [
+    "The script asks for 105120 blocks. Can the number in a relative lock be that large?",
+    "OP_CHECKSEQUENCEVERIFY and the sequence of an input do not use all the bits of the number. Read BIP112 and BIP68.",
+    "Only the low 16 bits count blocks, so the lock really asks for 105120 - 65536 blocks. Set your input's sequence to that."
+  ],
+  "situation": {
+    "height": 940000,
+    "age": 40000,
+    "value": 50000000
+  },
+  "keys": {
+    "you": "You, the heir",
+    "alice": "Alice"
+  }
+}

@@ -1,0 +1,1 @@
+{ "title": "DeFi lab", "description": "AMM, lending, flash loans, an ERC-4626 style vault, concentrated liquidity and stable swap, with fuzz and invariant tests." }

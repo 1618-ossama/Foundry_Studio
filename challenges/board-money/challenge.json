@@ -1,0 +1,23 @@
+{
+  "kind": "script",
+  "title": "The club's account",
+  "topic": "access",
+  "level": 2,
+  "brief": "A club keeps its money in a coin with three keys: Alice's, Bob's and yours, the treasurer's. The members were told that no payment is possible unless at least two of the three agree.",
+  "goal": "Move the money with nobody's help.",
+  "hints": [
+    "How many signatures does OP_CHECKMULTISIG want here, and who decides?",
+    "Look up what OP_WITHIN includes: the lower bound, the upper bound, or both.",
+    "`x min max OP_WITHIN` is true when min <= x < max. Which numbers pass the test? Remember the extra item that OP_CHECKMULTISIG takes."
+  ],
+  "situation": {
+    "height": 900000,
+    "age": 10,
+    "value": 2000000
+  },
+  "keys": {
+    "you": "You, the treasurer",
+    "alice": "Alice",
+    "bob": "Bob"
+  }
+}

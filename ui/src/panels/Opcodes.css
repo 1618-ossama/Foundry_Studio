@@ -1,0 +1,30 @@
+.ops { container-type: inline-size; }
+.ops-pick { min-width: 190px; }
+.ops-paste { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.ops-size { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
+.ops-meter { width: 160px; }
+.ops-main { display: grid; height: max(430px, calc(100% - 37px)); grid-template: minmax(0, 1fr) / minmax(0, 1.25fr) minmax(0, 1fr); border-bottom: 1px solid var(--line); }
+.ops-main > * { min-width: 0; min-height: 0; }
+.ops-detail { border-left: 1px solid var(--line); }
+.ops-doc { padding: 10px 12px; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); border-bottom: 1px solid var(--line); flex: none; }
+.ops-src { min-height: 120px; overflow: hidden; }
+.ops-keys { overflow: hidden; outline-offset: -2px; } .ops-v { height: 100%; }
+.ops-row { display: grid; grid-template-columns: 46px minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .8fr); gap: 8px; align-items: center; padding: 0 8px; font: 12px var(--mono); white-space: nowrap; cursor: pointer; }
+.ops-row:hover { background: var(--hover); }
+.ops-row.on { background: rgb(231 102 36 / .22); box-shadow: inset 2px 0 var(--accent); }
+.ops-row b { font-weight: 500; } .ops-row em { font-style: normal; color: var(--muted); margin-left: 8px; }
+.ops-head { height: 26px; color: var(--muted); font: 12px var(--sans); border-bottom: 1px solid var(--line); cursor: default; flex: none; }
+.ops-head:hover { background: none; }
+.ops-stack { color: var(--faint); }
+.ops-sel { color: var(--blue-text); margin-right: 8px; }
+.ops-below { padding: 14px; --col: 340px; }
+.ops-below > .section + .section { border-top: 0; padding-top: 0; }
+.ops-selectors td { overflow-wrap: anywhere; }
+@container (max-width: 760px) {
+  .ops-main { height: auto; grid-template: 380px 420px / minmax(0, 1fr); }
+  .ops-detail { border-left: 0; border-top: 1px solid var(--line); }
+}
+@container (max-width: 480px) {
+  .ops-row { grid-template-columns: 40px minmax(0, 1fr) minmax(0, 1fr); }
+  .ops-stack { display: none; }
+}

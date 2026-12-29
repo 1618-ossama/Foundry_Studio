@@ -1,0 +1,9 @@
+OP_IF
+    # You claim with the secret. Bob reads it here and uses it on the other chain.
+    OP_SHA256 <sha256:secret> OP_EQUALVERIFY
+    <pub:you> OP_CHECKSIG
+OP_ELSE
+    # If you never claim, Bob takes the coin back.
+    900144 OP_CHECKLOCKTIMEVERIFY OP_DROP
+    <pub:bob> OP_CHECKSIG
+OP_ENDIF

@@ -1,0 +1,12 @@
+{
+  "title": "Two doors",
+  "topic": "reentrancy",
+  "level": 2,
+  "brief": "`Locker` keeps ether for many people. Each can deposit, withdraw everything at once, or hand their balance to somebody else without moving any ether.\n\nThe author has heard of reentrancy and put a lock on `withdraw`.",
+  "goal": "You start with 1 ether. End with more than that, taken from what others have deposited.",
+  "hints": [
+    "The lock keeps `withdraw` from being entered twice. What else can be called while the ether is on its way?",
+    "At that moment your balance is still recorded. Which function lets you use a recorded balance?",
+    "Hand the balance to a second contract of yours from inside `receive`, and let that one withdraw next."
+  ]
+}

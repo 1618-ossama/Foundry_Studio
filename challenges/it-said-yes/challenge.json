@@ -1,0 +1,12 @@
+{
+  "title": "It said yes",
+  "topic": "calls",
+  "level": 1,
+  "brief": "`SavingsBox` keeps one kind of token for many people. You can pay in for yourself, or for somebody else, and take out whatever is recorded for you.\n\nThe box is meant to work with any ordinary ERC-20. Tokens differ in how they refuse a transfer: some revert, others, like the `Token` here, just return `false`.\n\nThe box and its token are what you audit.",
+  "goal": "You start with no tokens. End up holding tokens that others saved in the box.",
+  "hints": [
+    "Where does the box learn that tokens have really arrived?",
+    "What does this token do when you ask it to move tokens you do not have, and who is listening to the answer?",
+    "Pay in an amount you do not own. The box records it anyway, and you can take it out."
+  ]
+}
