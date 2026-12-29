@@ -40,6 +40,11 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
 
+/// Where a first project is suggested to go. Nothing is made there before the user creates one.
+pub(crate) fn projects_dir() -> Option<PathBuf> {
+    Some(home()).filter(|h| h.is_absolute()).map(|h| h.join("foundry-projects"))
+}
+
 fn path_dirs() -> Vec<PathBuf> {
     let scrubbed = child_env().into_iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.unwrap_or_default());
     let path = scrubbed.unwrap_or_else(|| std::env::var("PATH").unwrap_or_default());

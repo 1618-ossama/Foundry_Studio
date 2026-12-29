@@ -89,11 +89,13 @@ function NewProject({ recent, onClose }: { recent: string[]; onClose: () => void
   const [sample, setSample] = useState('starter')
   const [name, setName] = useState<string>()
   const [typed, setTyped] = useState<string>()
+  const [usual, setUsual] = useState('')
   const [error, setError] = useState<string>()
-  const parent = typed ?? (recent[0] ? parentOf(recent[0]) || '/' : '')
+  const parent = typed ?? (recent[0] ? parentOf(recent[0]) || '/' : usual)
   const folder = name ?? sample
   useEffect(() => {
     void call('project.samples').then(setSamples, (e) => setError(errText(e)))
+    void call<string | null>('app.projects').then((d) => setUsual(d ?? ''), () => {})
   }, [])
   return (
     <FormModal

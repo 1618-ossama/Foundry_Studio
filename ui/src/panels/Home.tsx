@@ -41,12 +41,12 @@ function Welcome() {
 
   useEffect(() => {
     let live = true
-    Promise.all([call<Sample[]>('project.samples'), call<string[] | null>('store.get', { key: 'recent' }), call('store.get', { key: 'settings' })])
-      .then(([s, r, settings]) => {
+    Promise.all([call<Sample[]>('project.samples'), call<string[] | null>('store.get', { key: 'recent' }), call('store.get', { key: 'settings' }), call<string | null>('app.projects')])
+      .then(([s, r, settings, usual]) => {
         if (!live) return
         setSamples(s)
         setRecent(r ?? [])
-        setParent((p) => p || (settings?.projectsDir ?? (r?.[0] ? parentOf(r[0]) : '')))
+        setParent((p) => p || (settings?.projectsDir ?? (r?.[0] ? parentOf(r[0]) : usual ?? '')))
       })
       .catch((e) => { if (live) setError(errText(e)) })
     return () => { live = false }
@@ -85,7 +85,7 @@ function Welcome() {
           </Field>
           {isTauri && <Button icon="folder" onClick={() => browse('Folder to create the project in', parent, setParent)}>Browse</Button>}
         </div>
-        {!parent.trim() && <p className="muted">Choose a folder first; each sample is created in its own subfolder there.</p>}
+        <p className="muted">{parent.trim() ? 'Each sample gets a folder of its own in there.' : 'Choose a folder first; each sample is created in its own subfolder there.'}</p>
         {!samples ? <p className="muted">Loading samples…</p> : (
           <ul className="home-rows">
             {samples.map((s) => (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { allTests, escapeGlob, matchFor, parseDuration, parseResult, regressionTest, slim, toFrame } from './tests-model'
+import { allTests, escapeGlob, matchFor, parseDuration, parseResult, regressionTest, slim, toFrame, toShow, type Test } from './tests-model'
 
 const call = { sender: '0x1804c8ab1f12e6bbf3894d4083f33e07309d1f38', addr: '0x5615deb798bb3e4dfa0139dfa1b3d433cc23b72f', calldata: '0x371303c0', contract_name: 'test/A.t.sol:H', func_name: 'inc', args: '' }
 const result = {
@@ -19,6 +19,17 @@ const result = {
 }
 
 describe('tests model', () => {
+  it('shows what has begun to fail, and otherwise stays where you are', () => {
+    const run = (s: string) => [...s].map((c, i) => ({ id: `t${i}`, status: c === 'x' ? 'Failure' : c === '-' ? 'Skipped' : 'Success' }) as Test)
+    const shown = (now: string, at: string | null, before = '') => toShow(run(now), at, run(before))?.id
+    expect([shown('-..', null), shown('-.x', null)]).toEqual(['t0', 't2'])
+    // Nobody chose the skipped one: it was only the first.
+    expect(shown('-.x', 't0', '-..')).toBe('t2')
+    expect(shown('.xx', 't2', '..x')).toBe('t2') // the failure being worked on
+    expect(shown('.x.', 't0', '.x.')).toBe('t0') // known, and left for another
+    expect([shown('...', 't1', '.x.'), shown('..', 't7'), shown('', 't1')]).toEqual(['t1', 't0', undefined])
+  })
+
   it('parses humantime durations', () => {
     expect(parseDuration('10ms 500µs')).toBeCloseTo(10.5)
     expect(parseDuration('1m 2s')).toBe(62_000)

@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import { call } from '../backend'
 import { errText } from '../lib/format'
 import { build, get, loadContracts, openPanel, set, useStore, type Job, type TestRun } from '../store'
-import { allTests, escapeGlob, escapeRegex, gasOf, parseResult, slim, type Status, type Test } from './tests-model'
+import { allTests, escapeGlob, escapeRegex, gasOf, parseResult, slim, toShow, type Status, type Test } from './tests-model'
 
 export const FIELDS = [
   { key: 'matchPath', label: 'Path glob', placeholder: 'test/Vault*' },
@@ -115,10 +115,10 @@ export async function run(label: string, overrides: Record<string, unknown> = {}
     // The run may have compiled new code. Results of other compiler settings are not the project's build.
     if (!opts.evmVersion && !opts.optimizerRuns && !opts.viaIr) await loadContracts()
     const entry: TestRun = { at: Date.now(), label, opts, ms: Math.round(performance.now() - started), result }
+    const last = get().runs.at(-1), before = last && allTests(parseResult(last.result))
     set((s) => ({ runs: [...s.runs.slice(-29).map((r) => ({ ...r, result: slim(r.result) })), entry] }))
     const tests = allTests(parseResult(result))
-    const keep = tests.find((t) => t.id === useTests.getState().selected)
-    put({ selected: (keep ?? tests.find((t) => t.status === 'Failure') ?? tests[0])?.id ?? null })
+    put({ selected: toShow(tests, useTests.getState().selected, before)?.id ?? null })
     // What was wrong with the last build may be mended.
     if (['errors', 'failed'].includes(get().lastBuild.state)) void build(false, true)
   } catch (e) {

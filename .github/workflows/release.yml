@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check:
+  version:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -19,21 +19,13 @@ jobs:
         run: |
           version=$(jq -r .version src-tauri/tauri.conf.json)
           [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "Tag $GITHUB_REF_NAME, but tauri.conf.json says $version" >&2; exit 1; }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with: { node-version: 22, cache: npm, cache-dependency-path: ui/package-lock.json }
-      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
-        with: { version: v1.11.0 }
-      # The Rust that builds the AppImage, and not whatever the runner has: each release of Clippy finds something new.
-      - run: rustup default "$(sed -n 's/^ARG RUST_VERSION=//p' packaging/Containerfile)" && rustup component add clippy rustfmt
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev z3
-      - run: npm --prefix ui ci
-      # The shell embeds ui/dist, so it does not compile until that exists.
-      - run: npm --prefix ui run build
-      - run: cd ui && npx playwright install --with-deps chromium-headless-shell
-      - run: scripts/check.sh
+
+  checks:
+    needs: version
+    uses: ./.github/workflows/checks.yml
 
   build:
-    needs: check
+    needs: checks
     strategy:
       fail-fast: false
       matrix:
@@ -79,6 +71,8 @@ jobs:
         run: |
           version=${GITHUB_REF_NAME#v}
           {
+            echo "**Which file?** \`Foundry_Studio-$version-x86_64.AppImage\` works with the Foundry you have installed. The \`-full\` one brings its own. Then \`chmod +x\` it and run it. [Install, configure, troubleshoot](${{ github.server_url }}/${{ github.repository }}/blob/$GITHUB_REF_NAME/docs/install.md) has the requirements and what to do if it does not start."
+            echo
             echo "**The aarch64 files are experimental.** They were tested only in a virtual display, never on real hardware."
             for arch in x86_64 aarch64; do
               for suffix in "" -full; do

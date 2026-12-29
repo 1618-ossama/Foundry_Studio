@@ -142,6 +142,7 @@ async function shell({ page, rpc, open, inPage, dir }) {
   await page.waitForTimeout(800)
   assert.ok(!started.includes('pty.open'), 'a shell was started for a hidden tab')
   const home = await open('home')
+  await until(async () => /^\/.+/.test(await home.getByLabel('Create in folder').inputValue()), 'a folder to be suggested')
   await home.getByLabel('Create in folder').fill(dir)
   await home.getByRole('button', { name: 'Create Starter' }).click()
   await home.getByText('Close project').waitFor()

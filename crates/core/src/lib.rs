@@ -215,6 +215,7 @@ impl Studio {
             "plugins.rpc" => self.plugins_rpc(args(p)?),
             "app.notices" => notices::read(std::env::var_os("APPDIR").as_deref().map(std::path::Path::new)),
             "app.zone" => out(zone::zone()),
+            "app.projects" => out(toolchain::projects_dir()),
             _ => Err(StudioError::BadRequest(format!("unknown method `{method}`"))),
         }
     }

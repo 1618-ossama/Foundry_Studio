@@ -4,6 +4,8 @@ A desktop laboratory for the EVM. Write, test, debug, simulate and inspect smart
 
 Ships as a Linux AppImage. No account, no cloud service, no telemetry.
 
+![A transaction in the debugger: its block, the opcodes, the variables by name, and the Solidity line that runs](docs/images/debugger.png)
+
 | Workspace | What it is for |
 |---|---|
 | **Develop** | Solidity editor with go to definition, hover, rename and live errors, project explorer, architecture graph, contract console, Cast builder, terminal, Chisel REPL |
@@ -21,16 +23,21 @@ It is a laboratory, not a deployment tool: it does not send to live networks, ma
 
 Everything except a few teaching models, which say so, is real: the numbers come from Forge, from transactions on an Anvil node, or from the calculation itself, never from mocks.
 
-## Run it
+## Get it
 
-Releases will be on the [releases page](https://github.com/1618-ossama/Foundry_Studio/releases). Until the first one is there, [build it](#build-it) yourself.
+Download it from the [latest release](https://github.com/1618-ossama/Foundry_Studio/releases/latest), for x86-64 Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or later):
+
+| File | For whom |
+|---|---|
+| `Foundry_Studio-…-x86_64.AppImage` | You have [Foundry](https://getfoundry.sh) installed |
+| `Foundry_Studio-…-full-x86_64.AppImage` | You do not: it carries its own copy |
 
 ```sh
 chmod +x Foundry_Studio-*.AppImage
 ./Foundry_Studio-*.AppImage
 ```
 
-You need Foundry installed, unless you use the `-full` AppImage, which carries its own copy. See [docs/install.md](docs/install.md).
+If it does not start, [docs/install.md](docs/install.md#troubleshooting) knows the usual reasons.
 
 New here? Open **Learn**, or create a project from a sample in **Develop** and press <kbd>Ctrl</kbd>+<kbd>B</kbd>. The [user guide](docs/guide.md) covers the rest; *Develop → Docs* shows it in the app.
 

@@ -132,6 +132,13 @@ export function parseResult(result: Record<string, any>): Suite[] {
 }
 
 export const allTests = (suites: Suite[]) => suites.flatMap((s) => s.tests)
+/** Which test to show after a run: the one on screen, unless that is fine and another has begun to fail. */
+export function toShow(tests: Test[], shown: string | null, before: Test[] = []) {
+  const failures = tests.filter((t) => t.status === 'Failure')
+  const known = new Set(before.filter((t) => t.status === 'Failure').map((t) => t.id))
+  const kept = tests.find((t) => t.id === shown), broken = failures.find((t) => !known.has(t.id))
+  return kept && (kept.status === 'Failure' || !broken) ? kept : broken ?? failures[0] ?? tests[0]
+}
 export function counts(tests: Test[]) {
   const n = { Success: 0, Failure: 0, Skipped: 0 }
   for (const t of tests) n[t.status]++

@@ -2,7 +2,9 @@
 
 What has changed for users. What comes next is in the [roadmap](docs/roadmap.md).
 
-## Unreleased
+## 0.1.0 (2026-12-29)
+
+The first public release. What follows says what changed while the app had no users but its author, so "before" means versions that were never published.
 
 ### Safety
 
@@ -23,6 +25,8 @@ What has changed for users. What comes next is in the [roadmap](docs/roadmap.md)
 ### Correctness
 
 - *Problems*, the status bar, the dashboard and *Medusa and Echidna* say how the last build ended: not built yet in this session, building, built and when, compiler errors, or failed and why. Before, "No errors" also stood there when nothing had been built, Foundry was missing or `foundry.toml` could not be read.
+- A test that has begun to fail is shown after the run. Before, the one on screen stayed, also if it was only skipped.
+- A folder is suggested for the first project, so *Create* works at once.
 - An error message stays until you dismiss it, and other messages do not close while you read them. *Problems → Messages* lists the last 50 with their time.
 - *Run tests* in the editor saves the file and runs its tests. Before, it only opened the *Tests* panel.
 - *Output* leaves out the short runs in which the app asks Forge for its settings, unless one failed.
