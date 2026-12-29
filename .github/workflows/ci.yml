@@ -7,22 +7,24 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with: { node-version: 22, cache: npm, cache-dependency-path: ui/package-lock.json }
-      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
-        with: { version: v1.11.0 }
-      # The Rust that builds the AppImage, and not whatever the runner has: each release of Clippy finds something new.
-      - run: rustup default "$(sed -n 's/^ARG RUST_VERSION=//p' packaging/Containerfile)" && rustup component add clippy rustfmt
-      # WebKitGTK for the Tauri shell, which `cargo` builds with the workspace. z3 for the symbolic tests,
-      # which are skipped without a solver.
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev z3
-      - run: npm --prefix ui ci
-      # The shell embeds ui/dist, so it does not compile until that exists.
+      - uses: ./.github/actions/setup
+      - run: scripts/check.sh core
+      # Does the interface build as it is shipped?
       - run: npm --prefix ui run build
+  # These take most of the time, so four machines share them.
+  browser:
+    strategy:
+      fail-fast: false
+      matrix: { part: [1, 2, 3, 4] }
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
       - run: cd ui && npx playwright install --with-deps chromium-headless-shell
-      - run: scripts/check.sh
+      - run: scripts/check.sh browser
+        env: { PART: "${{ matrix.part }}/4" }
   appimage:
-    needs: check
+    needs: [check, browser]
     strategy:
       matrix: { flavor: ['', '--with-foundry'] }
     runs-on: ubuntu-24.04

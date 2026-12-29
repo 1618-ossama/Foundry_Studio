@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { call } from '../backend'
-import { Badge, Button, Check, cx, Empty, Modal, Note, Spacer, Toolbar } from '../components/ui'
+import { Badge, Button, Check, cx, dialogOpen, Empty, Modal, Note, Spacer, Toolbar } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { build, editorHooks, get, guard, openPanel, refreshFiles, useStore, type Diagnostic } from '../store'
 import { fontFamily, languageFor, monaco } from './editor-monaco'
@@ -248,7 +248,8 @@ export default function Editor() {
         e.setPosition({ lineNumber: goto.line, column: goto.column ?? 1 })
         e.revealLineInCenter(goto.line)
       }
-      e.focus()
+      // Else the panel gets it when the dialog closes.
+      if (!dialogOpen()) e.focus()
       const to = here()
       useEditor.setState((s) => ({ goto: null, places: goto.from !== undefined && to ? jumped(s.places, goto.from, to) : s.places }))
     })

@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { create } from 'zustand'
 import { call } from './backend'
 import type { IconName } from './components/Icon'
-import { Button, cx, Empty, ErrorBox } from './components/ui'
+import { Button, cx, Empty, ErrorBox, focusAfterDialog } from './components/ui'
 import { get, HOME, lookAgain, set, useStore, type Workspace } from './store'
 
 type PanelDef = { title: string; load: () => Promise<{ default: ComponentType }> }
@@ -216,7 +216,7 @@ function enter(region: HTMLElement) {
   const panel = region.querySelector<HTMLElement>('.panel') ?? region
   if (panel.contains(document.activeElement)) return
   const own = [...panel.querySelectorAll<HTMLElement>(TAKES)].find((e) => e.getClientRects().length)
-  ;(own ?? panel).focus({ preventScroll: true })
+  focusAfterDialog(own ?? panel)
 }
 /** Takes the keyboard round the panels on screen, the rail and the top bar. */
 export function nextRegion(step: 1 | -1) {

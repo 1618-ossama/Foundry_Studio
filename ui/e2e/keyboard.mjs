@@ -179,6 +179,19 @@ async function paletteAndRuns(studio) {
   await back(search)
   step('the palette: a named combobox whose selection stays in view, and Escape gives the focus back')
 
+  // A panel that opens by itself, such as when a run has ended, takes the focus only from someone who is not in a dialog.
+  await press('Control+k')
+  await palette.waitFor()
+  await inPage(() => window.studio.openPanel('tests'))
+  await page.locator('[data-panel="tests"]').waitFor()
+  await page.waitForTimeout(300)
+  await page.keyboard.type('storage')
+  assert.equal(await palette.inputValue(), 'storage')
+  await press('Escape')
+  await gone('Command palette')
+  await until(() => inPage(() => !!document.activeElement.closest('[data-panel="tests"]')), 'the focus in the panel that has opened')
+  step('a panel that opens leaves the focus to an open dialog, and gets it afterwards')
+
   const root = await project('starter')
   await lastSaid('Build succeeded')
   const vault = join(root, 'src/Vault.sol'), good = readFileSync(vault, 'utf8')

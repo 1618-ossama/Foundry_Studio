@@ -32,6 +32,7 @@ What has changed for users. What comes next is in the [roadmap](docs/roadmap.md)
 - The Bitcoin chain starts again after the app was killed or has crashed. Bitcoin and Anvil nodes now end with the app, however it ends, and a second window no longer interferes with the first one's chain.
 - Saving a source file can no longer leave half of it if the app or the computer stops at that moment.
 - The explorer shows files whose names begin with a dot. Searching in files still leaves them out. A hidden folder with more than 1,000 files, such as a Python environment, is named but not listed.
+- A panel or a debugger run that opens no longer takes the keyboard away from an open dialog. What you typed into the command palette at that moment was lost.
 - *Stop* in *Medusa and Echidna* no longer stops a Slither run that happens to be going on.
 - Leaving the debugger, or the project, also ends a session for variables that is only about to start. Before, it could go on unseen and take the place of the next one.
 - Builds no longer run Forge's linter, whose findings were not shown there. *Security* and the editor still ask for them. In a project that lets warnings fail a build (`deny`), nothing changes.

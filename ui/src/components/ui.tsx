@@ -170,6 +170,12 @@ const onScreen = (el: HTMLElement) => el.getClientRects().length > 0 && getCompu
 
 const topDialog = () => dialogs.findLast((d) => onScreen(d.el))
 export const dialogOpen = () => !!topDialog()
+/** For what opens by itself: whoever is in a dialog stays there, and `el` gets the focus when that closes. */
+export function focusAfterDialog(el: HTMLElement) {
+  const top = topDialog()
+  if (top) origins.set(top.el, originOf(el))
+  else el.focus({ preventScroll: true })
+}
 
 function dialogKey(e: KeyboardEvent) {
   const top = topDialog()

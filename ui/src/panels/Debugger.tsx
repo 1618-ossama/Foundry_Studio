@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { create } from 'zustand'
 import { Code } from '../components/Code'
-import { Badge, Button, Check, cx, Empty, ErrorBox, Hash, NeedsNode, Select, Slider, Tabs, Toolbar } from '../components/ui'
+import { Badge, Button, Check, cx, Empty, ErrorBox, focusAfterDialog, Hash, NeedsNode, Select, Slider, Tabs, Toolbar } from '../components/ui'
 import { LabelScope } from '../components/labels'
 import { decodeCall } from '../lib/abi'
 import { ensureNode } from '../lib/chain'
@@ -300,8 +300,8 @@ function Session({ run, error, loading, baseline, onRerun }: { run: Run; error?:
     e.preventDefault()
   }
 
-  // The keys work at once, unless someone went on writing while the trace was loading.
-  useEffect(() => { if (!typing(document.activeElement)) refocus() }, [])
+  // The keys work at once, unless someone went on writing, or opened a dialog, while the trace was loading.
+  useEffect(() => { if (!typing(document.activeElement) && box.current) focusAfterDialog(box.current) }, [])
 
   const now = summary(run)
   const head = (

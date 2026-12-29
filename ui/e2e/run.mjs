@@ -8,7 +8,9 @@ import { withStudio } from './harness.mjs'
 // Longest first, so the last ones to finish are short.
 const ALL = ['campaigns', 'flood', 'proxies', 'notebook', 'defi', 'editor-lsp', 'editor-keys', 'desktop-qa', 'learn', 'testing', 'observe', 'develop', 'regressions', 'simulate', 'contracts', 'smoke', 'security', 'debugtest', 'analysis', 'compare', 'networks', 'plugins', 'fuzzers', 'analysers', 'release', 'hostile', 'lifecycle', 'panels', 'docks', 'audit', 'challenges', 'bitcoin', 'btc-locks', 'learn-bitcoin', 'learn-ethereum', 'learn-accounts', 'challenges-bitcoin', 'trust', 'attached', 'honest', 'variables', 'keyboard', 'size']
 const wanted = process.argv.slice(2)
-const queue = wanted.length ? wanted : ALL
+// PART=2/4 is the second quarter. Every fourth, as the list is in order of length.
+const [part, parts] = (process.env.PART ?? '1/1').split('/').map(Number)
+const queue = wanted.length ? wanted : ALL.filter((_, i) => i % parts === part - 1)
 // All suites share Vite's cache of libraries. If it is missing or old, several servers would rebuild it
 // under each other's feet, and pages would ask for files that are gone. So the app is opened once before.
 await withStudio(async () => {})
