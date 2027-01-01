@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { useWidth } from '../components/charts'
 import { Badge, Button, cx, Empty, ErrorBox, Field, Note, Section, Select, Split } from '../components/ui'
 import { dateTime } from '../lib/format'
-import { debug, openFile, useStore } from '../store'
+import { debug, openFile, openPanel, useStore } from '../store'
 import { diagram } from './arch-model'
 import { bases, bySeverity, mismatch, outdated, severity, undecided, type Base, type Issue } from './audit-model'
-import { inline, Place, SeverityBadge, STATUS, StatusBadge, Text } from './audit-parts'
+import { inline, Place, SeverityBadge, STATUS, StatusBadge, Text, useShort } from './audit-parts'
 import { addIssue, change, patchIssue, placeIssue, record, runProof, useAudit, writeProof } from './audit-state'
 import { useScan } from './scan-state'
 import { Decided, keyOf, ScanDetail, SEVERITY as SCANNED } from './sec-finding'
@@ -21,9 +21,10 @@ export function Findings() {
   const places = useAudit((s) => s.places)
   const { findings: scanned, busy } = useScan()
   const [ref, width] = useWidth()
+  const short = useShort()
   const { issues } = audit
   const sorted = useMemo(() => bySeverity(issues), [issues])
-  const { reported: left, changed, known } = useMemo(() => undecided(audit, scanned, places), [audit, scanned, places])
+  const { reported: left, changed, known, silenced } = useMemo(() => undecided(audit, scanned, places), [audit, scanned, places])
   // What a scanner reports again is among those, with what was said about it.
   const asked = new Set(left.map((f) => known.get(f)?.issue))
   const real = sorted.filter((i) => i.status !== 'rejected'), aside = sorted.filter((i) => i.status === 'rejected' && !changed.includes(i) && !asked.has(i))
@@ -34,6 +35,7 @@ export function Findings() {
   const narrow = width < 760
   const pick = (selected: string) => useAudit.setState({ selected })
   const add = <Button icon="plus" kind={issues.length ? undefined : 'primary'} onClick={() => addIssue({}, false)}>New finding</Button>
+  const quiet = silenced.length > 0 && <Button small kind="ghost" title="By its settings, or by comments in the code" onClick={() => openPanel('security')}>{silenced.length} {silenced.length === 1 ? 'risk' : 'risks'} silenced by the project</Button>
   /** What is no flaw needs no further look, so the next one comes up. */
   const decide = async (f: Scanned, status: 'open' | 'rejected') => {
     const next = left[left.indexOf(f) + 1] ?? left[left.indexOf(f) - 1]
@@ -55,11 +57,12 @@ export function Findings() {
       {!issue && !shown ? (
         <Empty icon="shield" title="No findings yet">
           <p>Write one yourself, or use <b>Add to audit</b> on a result in Security or Tests.{!scanned && !busy && <> What scanners report comes here as well, once you have gathered evidence.</>}</p>
+          {quiet}
           {add}
         </Empty>
       ) : (
         <>
-          <div className="toolbar">{add}<span className="spacer" /><span className="muted">{issues.length} in the audit{left.length + changed.length > 0 && `, ${left.length + changed.length} not decided`}</span></div>
+          <div className="toolbar">{add}<span className="spacer" /><span className="muted">{issues.length} in the audit{left.length + changed.length > 0 && `, ${left.length + changed.length} not decided`}</span>{quiet}</div>
           <div className="grow">
             <Split key={String(narrow)} vertical={narrow} size={narrow ? 32 : 36}>
               <div>
@@ -75,7 +78,7 @@ export function Findings() {
                     <div className="aud-group"><b>Reported by scanners, not decided</b><span className="muted">Take each up as a finding, or say that it is no flaw.</span></div>
                     {left.map((f) => (
                       <button key={keyOf(f)} type="button" className={cx('aud-item', f === shown && 'on')} aria-pressed={f === shown} onClick={() => pick(keyOf(f))}>
-                        <Badge tone={SCANNED[f.severity].tone}>{SCANNED[f.severity].word}</Badge><span>{inline(f.message)}</span><span className="mono muted">{f.file && `${f.file.split('/').pop()}:${f.line}`}</span>
+                        <Badge tone={SCANNED[f.severity].tone}>{SCANNED[f.severity].word}</Badge><span>{inline(f.message)}</span><span className="mono muted">{f.file && `${short(f.file)}:${f.line}`}</span>
                         {known.get(f) && <span className="full"><Decided of={known.get(f)!} /></span>}
                       </button>
                     ))}

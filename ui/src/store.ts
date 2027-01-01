@@ -61,6 +61,8 @@ interface State {
   ready: boolean
   project: Project | null
   contracts: Contract[]
+  /** What some of them were compiled to besides: see `Built`. */
+  others: Contract[]
   /** From a loaded experiment; used like the project's own. */
   imported: Contract[]
   /** By `Contract.build`. */
@@ -115,6 +117,7 @@ export const useStore = create<State>(() => ({
   ready: false,
   project: null,
   contracts: [],
+  others: [],
   imported: [],
   builds: {},
   diagnostics: [],
@@ -175,6 +178,8 @@ export async function guard<T>(f: () => Promise<T>): Promise<T | undefined> {
 export const shared = {
   /** Every contract we can decode against: the open project first, then the built-in labs. */
   known: (): Contract[] => [...get().contracts, ...get().imported, ...LAB],
+  /** The same with everything that each was compiled to, for finding one by its code. */
+  compiled: (): Contract[] => [...get().contracts, ...get().others, ...get().imported, ...LAB],
   find: (name?: string | null) => (name ? shared.known().find((c) => c.name === name) : undefined),
   /** The artifact behind a label. */
   of: (l?: Label): Contract | undefined =>
@@ -246,9 +251,9 @@ export async function loadContracts() {
   // Another project has been opened meanwhile.
   if (get().project?.root === had.project?.root) adoptContracts(completed(sent, had))
 }
-export function adoptContracts({ contracts, builds, cheatcodes }: Built) {
+export function adoptContracts({ contracts, others, builds, cheatcodes }: Built) {
   const now = get()
-  if (contracts !== now.contracts || builds !== now.builds || cheatcodes !== now.cheatcodes) set({ contracts, builds, cheatcodes })
+  if (contracts !== now.contracts || others !== now.others || builds !== now.builds || cheatcodes !== now.cheatcodes) set({ contracts, others, builds, cheatcodes })
 }
 
 /** Lets the editor save on behalf of the unsaved-changes dialog without the store importing it. */
@@ -268,7 +273,7 @@ const dropTest = () => get().debugTarget?.kind === 'test' && set({ debugTarget: 
 export async function adoptProject(project: Project) {
   dropTest()
   dismissTopic('build')
-  set({ project, trust: null, contracts: [], builds: {}, diagnostics: [], lastBuild: { state: 'never' }, runs: [], reveal: null })
+  set({ project, trust: null, contracts: [], others: [], builds: {}, diagnostics: [], lastBuild: { state: 'never' }, runs: [], reveal: null })
   refreshFiles()
   await readTrust()
   await loadContracts().catch(() => {})
@@ -346,7 +351,7 @@ export const closeProject = () => leave('Close the project', async () => {
   await call('project.close')
   dropTest()
   dismissTopic('build')
-  set({ project: null, trust: null, contracts: [], builds: {}, diagnostics: [], lastBuild: { state: 'never' }, runs: [], reveal: null })
+  set({ project: null, trust: null, contracts: [], others: [], builds: {}, diagnostics: [], lastBuild: { state: 'never' }, runs: [], reveal: null })
 })
 
 /** Automatic builds are not asked for, so they do not put the question of trust either. */

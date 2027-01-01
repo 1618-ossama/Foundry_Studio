@@ -45,6 +45,7 @@ export function ScanDetail({ finding: f, decision, onDemo, onDecide }: { finding
       <div className="pad">
         <div className="row">
           <Badge tone={SEVERITY[f.severity].tone}>{SEVERITY[f.severity].word}</Badge><h3 className="mono">{f.id}</h3>
+          {f.silenced && <span className="muted">silenced by the project</span>}
           <span className="spacer" />
           {known?.demo && onDemo && <Button small icon="play" onClick={() => onDemo(known.demo!)}>See it exploited</Button>}
           {decision && <Decided of={decision} />}

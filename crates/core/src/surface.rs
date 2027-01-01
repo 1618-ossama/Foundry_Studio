@@ -10,6 +10,7 @@ use crate::artifacts::is_dependency;
 use crate::syntax::{is_test, Files, Trees};
 use crate::{Result, Studio};
 use serde_json::{json, Value};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// AST nodes visited for one function. Real ones need a few thousand.
@@ -57,15 +58,15 @@ enum Known {
     Sender,
     /// Something the caller chose, passed in from outside.
     Argument,
-    /// Yes or no, depending on who called.
-    Verdict,
+    /// Yes only for certain callers.
+    Verdict(Guard),
     /// A reference into this state variable.
     Storage(String),
 }
 type Scope = HashMap<Id, Known>;
 
 /// How a condition limits who may go on.
-#[derive(Clone, Copy, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
 enum Guard {
     /// True of everybody, such as not being the zero address.
     Always,
@@ -90,12 +91,39 @@ impl Guard {
     }
 }
 
+/// For whom a function gives the answer that is asked for: nobody, or whoever passes the guard. Without a guard it has
+/// nothing to do with the caller.
+type Answer = Option<Option<Guard>>;
+
+/// Both have to let the caller in.
+fn both(l: Option<Guard>, r: Option<Guard>) -> Option<Guard> {
+    match (l, r) {
+        (Some(a), Some(b)) => Some(if a > b { a } else { b }),
+        (a, b) => a.or(b),
+    }
+}
+
+/// One is enough, so one that has nothing to do with the caller opens it to others.
+fn either(l: Option<Guard>, r: Option<Guard>) -> Option<Guard> {
+    match (l, r) {
+        (Some(a), Some(b)) => Some(if a < b { a } else { b }),
+        (None, None) => None,
+        _ => Some(Guard::Partly),
+    }
+}
+
+/// Helpers that ask helpers, and ways through one of them. Real ones need two or three.
+const DEPTH: usize = 12;
+/// Statements of helpers looked at for one function, each way through them counted. Real ones need a few hundred.
+const LOOKS: usize = 20_000;
+
 /// File and line.
 type Place = (String, u64);
 
 #[derive(Default)]
 struct Facts {
-    guards: Vec<(String, Guard)>,
+    /// The condition, what it does, and if a helper answers it, what that looks at.
+    guards: Vec<(String, Guard, Option<String>)>,
     writes: BTreeMap<String, Place>,
     late_writes: BTreeSet<String>,
     calls: Vec<Value>,
@@ -117,6 +145,7 @@ struct Walk<'a> {
     /// Conditions that have to hold, or not, for this code to run.
     branches: usize,
     budget: usize,
+    looks: Cell<usize>,
 }
 
 const UNNAMED: &str = "storage this view cannot name";
@@ -237,7 +266,7 @@ impl<'a> Walk<'a> {
     /// Does the condition let only certain callers in? `admits` says whether it holds for those who
     /// may go on, or for those who are turned away. Keeping single accounts out is no access control,
     /// and neither is a payment that happens to name the caller.
-    fn by_caller(n: &Value, admits: bool, scope: &Scope) -> Option<Guard> {
+    fn by_caller(&self, n: &Value, admits: bool, scope: &Scope, depth: usize) -> Option<Guard> {
         let who = |x: &Value| {
             if Self::is_origin(x) {
                 Some(Guard::Origin)
@@ -261,27 +290,19 @@ impl<'a> Walk<'a> {
                 })
             }
             "BinaryOperation" if matches!(text(n, "operator"), "&&" | "||") => {
-                let side = |s: &str| Self::by_caller(&n[s], admits, scope);
+                let side = |s: &str| self.by_caller(&n[s], admits, scope, depth);
                 let (l, r) = (side("leftExpression"), side("rightExpression"));
-                let stronger = |a: Guard, b: Guard| if a > b { a } else { b };
-                // Every part has to let the caller in.
                 if admits == (text(n, "operator") == "&&") {
-                    return match (l, r) {
-                        (Some(a), Some(b)) => Some(stronger(a, b)),
-                        (a, b) => a.or(b),
-                    };
+                    return both(l, r);
                 }
-                // One part is enough, so one that has nothing to do with the caller opens it to others.
                 match (l, r) {
                     (Some(Guard::Always), g) | (g, Some(Guard::Always)) if admits => g.and(Some(Guard::Always)),
                     (Some(Guard::Always), g) | (g, Some(Guard::Always)) => g,
-                    (Some(a), Some(b)) => Some(if a < b { a } else { b }),
-                    (None, None) => None,
-                    _ => Some(Guard::Partly),
+                    _ => either(l, r),
                 }
             }
-            "UnaryOperation" if text(n, "operator") == "!" => Self::by_caller(&n["subExpression"], !admits, scope),
-            "TupleExpression" => list(n, "components").first().and_then(|c| Self::by_caller(c, admits, scope)),
+            "UnaryOperation" if text(n, "operator") == "!" => self.by_caller(&n["subExpression"], !admits, scope, depth),
+            "TupleExpression" => list(n, "components").first().and_then(|c| self.by_caller(c, admits, scope, depth)),
             // `isAdmin[msg.sender]`, also nested.
             "IndexAccess" if admits && type_id(n) == "t_bool" => {
                 let mut at = n;
@@ -293,23 +314,126 @@ impl<'a> Walk<'a> {
                 }
                 None
             }
-            // `hasRole(ADMIN, msg.sender)`: a question, not an action.
-            "FunctionCall" if admits && type_id(n) == "t_bool" => {
+            "FunctionCall" if type_id(n) == "t_bool" => {
                 let asks = ["_view$", "_pure$"].iter().any(|k| type_id(&n["expression"]).contains(k));
-                asks.then(|| list(n, "arguments").iter().find_map(who)).flatten()
+                if !asks {
+                    return None;
+                }
+                // `_isOwner()` of the contract's own: its body says whom it lets in, and whom it keeps out.
+                if let Some(Some(g)) = self.answer(n, admits, scope, depth) {
+                    return Some(g);
+                }
+                if matches!(self.answer(n, !admits, scope, depth), Some(Some(g)) if g > Guard::Always) {
+                    return None;
+                }
+                // `hasRole(ADMIN, msg.sender)`: a question, not an action.
+                admits.then(|| list(n, "arguments").iter().find_map(who)).flatten()
             }
             // The kept answer to such a question.
-            "Identifier" if admits => {
-                reference(n).and_then(|id| scope.get(&id)).filter(|k| **k == Known::Verdict).map(|_| Guard::Caller)
+            "Identifier" if admits => match reference(n).and_then(|id| scope.get(&id)) {
+                Some(Known::Verdict(g)) => Some(*g),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Whom a helper in the contract or a library lets in by answering `admits`.
+    fn answer(&self, call: &Value, admits: bool, scope: &Scope, depth: usize) -> Answer {
+        let internal = type_id(&call["expression"]).starts_with("t_function_internal");
+        let (f, args) = self.target(call).filter(|_| internal && depth < DEPTH)?;
+        let mut inner = self.passed(f, &args, scope);
+        let statements: Vec<&Value> = list(&f["body"], "statements").iter().collect();
+        self.answered(&statements, &f["returnParameters"]["parameters"][0], None, admits, &mut inner, depth + 1)
+    }
+
+    /// The same for what is left of its body. `named` is its result if that has a name, and `so_far` what it was set to.
+    fn answered(
+        &self,
+        statements: &[&Value],
+        named: &Value,
+        so_far: Option<&Value>,
+        admits: bool,
+        scope: &mut Scope,
+        depth: usize,
+    ) -> Answer {
+        let says = |n: &Value, scope: &Scope| match text(n, "kind") {
+            "bool" => (text(n, "value") == if admits { "true" } else { "false" }).then_some(None),
+            _ => Some(self.by_caller(n, admits, scope, depth)),
+        };
+        // Too many ways through it to follow them all.
+        let left = self.looks.get();
+        if depth >= DEPTH || left == 0 {
+            return Some(None);
+        }
+        self.looks.set(left - 1);
+        let Some((n, rest)) = statements.split_first() else {
+            // A result that was never set is no.
+            return so_far.map_or((!admits).then_some(None), |v| says(v, scope));
+        };
+        let then = |first: &Value, scope: &Scope, depth: usize| {
+            let inner = if kind(first).ends_with("Block") { list(first, "statements").iter().collect() } else { vec![first] };
+            let all: Vec<&Value> = inner.into_iter().filter(|s| s.is_object()).chain(rest.iter().copied()).collect();
+            self.answered(&all, named, so_far, admits, &mut scope.clone(), depth)
+        };
+        let with = |g: Option<Guard>, a: Answer| a.map(|a| both(g, a));
+        match kind(n) {
+            "Return" if n["expression"].is_object() => says(&n["expression"], scope),
+            "Return" => self.answered(&[], named, so_far, admits, scope, depth),
+            _ if Self::must_revert(n) => None,
+            "Block" | "UncheckedBlock" => then(n, scope, depth),
+            "ForStatement" | "WhileStatement" | "DoWhileStatement" => then(&n["body"], scope, depth),
+            "IfStatement" => {
+                let yes = then(&n["trueBody"], scope, depth + 1);
+                let no = then(&n["falseBody"], scope, depth + 1);
+                // It does not matter here who asks.
+                if yes == no {
+                    return yes;
+                }
+                let yes = with(self.by_caller(&n["condition"], true, scope, depth), yes);
+                let no = with(self.by_caller(&n["condition"], false, scope, depth), no);
+                match (yes, no) {
+                    (Some(a), Some(b)) => Some(either(a, b)),
+                    (a, b) => a.or(b),
+                }
             }
+            "ExpressionStatement" => {
+                let e = &n["expression"];
+                let condition = (kind(e) == "FunctionCall" && matches!(text(&e["expression"], "name"), "require" | "assert"))
+                    .then(|| self.by_caller(&e["arguments"][0], true, scope, depth))
+                    .flatten();
+                let set = kind(e) == "Assignment"
+                    && text(e, "operator") == "="
+                    && reference(&e["leftHandSide"]).is_some_and(|id| named["id"] == id);
+                let so_far = if set { Some(&e["rightHandSide"]) } else { so_far };
+                with(condition, self.answered(rest, named, so_far, admits, scope, depth))
+            }
+            "VariableDeclarationStatement" => {
+                self.declare(n, scope, depth);
+                self.answered(rest, named, so_far, admits, scope, depth)
+            }
+            _ => self.answered(rest, named, so_far, admits, scope, depth),
+        }
+    }
+
+    /// What a condition looks at, if that is the only thing a helper of its own does: `_isOwner()` is `msg.sender == owner`.
+    fn meaning(&self, n: &Value) -> Option<String> {
+        match kind(n) {
+            "UnaryOperation" => self.meaning(&n["subExpression"]),
+            "TupleExpression" => list(n, "components").first().and_then(|c| self.meaning(c)),
+            "FunctionCall" => match list(&self.target(n)?.0["body"], "statements") {
+                [only] if kind(only) == "Return" => Some(self.source(&only["expression"]).0),
+                _ => None,
+            },
             _ => None,
         }
     }
 
     fn guard(&mut self, condition: &Value, admits: bool, always: bool, scope: &Scope) {
-        if let Some(found) = Self::by_caller(condition, admits, scope) {
+        if let Some(found) = self.by_caller(condition, admits, scope, 0) {
             let certain = always && self.branches == 0;
-            let g = (self.source(condition).0, if certain || found < Guard::Partly { found } else { Guard::Partly });
+            let how = if certain || found < Guard::Partly { found } else { Guard::Partly };
+            let g = (self.source(condition).0, how, self.meaning(condition));
             if found != Guard::Always && !self.facts.guards.contains(&g) {
                 self.facts.guards.push(g);
             }
@@ -432,17 +556,7 @@ impl<'a> Walk<'a> {
             let sends = value || matches!(how, "transfer" | "send");
             return self.outside(how, to, if matches!(how, "function" | "view") { name } else { "" }, sends, n);
         }
-        let Some(target) =
-            reference(callee).and_then(|id| self.index.get(&id)).copied().filter(|d| kind(d) == "FunctionDefinition")
-        else {
-            return;
-        };
-        let target = if kind(callee) == "Identifier" { self.overriding(target) } else { target };
-        // `x.f(y)` with `using L for X` passes `x` as the first argument.
-        let bound =
-            kind(callee) == "MemberAccess" && list(&target["parameters"], "parameters").len() == list(n, "arguments").len() + 1;
-        let mut args: Vec<&Value> = bound.then_some(&callee["expression"]).into_iter().collect();
-        args.extend(list(n, "arguments"));
+        let Some((target, args)) = self.target(n) else { return };
         let entering = self.site.is_none() && !is_dependency(&self.source(n).1 .0) && is_dependency(&self.source(target).1 .0);
         if entering {
             let to = if kind(callee) == "MemberAccess" { self.source(&callee["expression"]).0 } else { String::new() };
@@ -452,6 +566,20 @@ impl<'a> Walk<'a> {
         if entering {
             self.site = None;
         }
+    }
+
+    /// The function of this contract or of a library that a call goes to, and what it is given.
+    fn target<'b>(&self, call: &'b Value) -> Option<(&'a Value, Vec<&'b Value>)> {
+        let callee = &call["expression"];
+        let declared =
+            reference(callee).and_then(|id| self.index.get(&id)).copied().filter(|d| kind(d) == "FunctionDefinition")?;
+        let target = if kind(callee) == "Identifier" { self.overriding(declared) } else { declared };
+        // `x.f(y)` with `using L for X` passes `x` as the first argument.
+        let bound = kind(callee) == "MemberAccess"
+            && list(&target["parameters"], "parameters").len() == list(call, "arguments").len() + 1;
+        let mut args: Vec<&Value> = bound.then_some(&callee["expression"]).into_iter().collect();
+        args.extend(list(call, "arguments"));
+        Some((target, args))
     }
 
     /// The version of a virtual function or modifier that the contract being looked at has.
@@ -466,6 +594,12 @@ impl<'a> Walk<'a> {
     /// Runs a function or modifier with what is known about its arguments.
     fn enter(&mut self, f: &Value, args: &[&Value], outer: &Scope) {
         let Some(id) = f["id"].as_u64().filter(|id| !self.stack.contains(id)) else { return };
+        let scope = self.passed(f, args, outer);
+        self.run(id, f, scope);
+    }
+
+    /// What is known about the arguments of a function, under the names it has for them.
+    fn passed(&self, f: &Value, args: &[&Value], outer: &Scope) -> Scope {
         let mut scope = Scope::new();
         for (p, a) in list(&f["parameters"], "parameters").iter().zip(args) {
             let Some(pid) = p["id"].as_u64() else { continue };
@@ -477,7 +611,7 @@ impl<'a> Walk<'a> {
                 scope.insert(pid, Known::Argument);
             }
         }
-        self.run(id, f, scope);
+        scope
     }
 
     /// A function called from outside: every parameter is up to the caller.
@@ -506,6 +640,29 @@ impl<'a> Walk<'a> {
         self.branches = branches;
     }
 
+    /// Notes what is known about new local variables.
+    fn declare(&self, n: &Value, scope: &mut Scope, depth: usize) {
+        let init = &n["initialValue"];
+        // `(bool allowed, uint32 delay) = canCall(msg.sender, …)`.
+        if kind(init) == "FunctionCall" && list(init, "arguments").iter().any(|a| Self::is_sender(a, scope)) {
+            for d in list(n, "declarations").iter().filter(|d| type_id(d) == "t_bool") {
+                d["id"].as_u64().and_then(|id| scope.insert(id, Known::Verdict(Guard::Caller)));
+            }
+        }
+        if let [d] = list(n, "declarations") {
+            let Some(id) = d["id"].as_u64() else { return };
+            if Self::is_sender(init, scope) {
+                scope.insert(id, Known::Sender);
+            } else if text(d, "storageLocation") == "storage" {
+                scope.insert(id, Known::Storage(self.storage(init, scope).unwrap_or_else(|| Self::struct_name(d))));
+            } else if type_id(d) == "t_bool" {
+                if let Some(g) = self.by_caller(init, true, scope, depth).filter(|g| *g > Guard::Always) {
+                    scope.insert(id, Known::Verdict(g));
+                }
+            }
+        }
+    }
+
     fn body(&mut self, n: &Value, scope: &mut Scope) {
         match kind(n) {
             "Block" | "UncheckedBlock" => {
@@ -515,22 +672,8 @@ impl<'a> Walk<'a> {
                 list(n, "statements").iter().for_each(|s| self.body(s, scope));
             }
             "VariableDeclarationStatement" => {
-                let init = &n["initialValue"];
-                self.visit(init, scope);
-                // `(bool allowed, uint32 delay) = canCall(msg.sender, …)`.
-                if kind(init) == "FunctionCall" && list(init, "arguments").iter().any(|a| Self::is_sender(a, scope)) {
-                    for d in list(n, "declarations").iter().filter(|d| type_id(d) == "t_bool") {
-                        d["id"].as_u64().and_then(|id| scope.insert(id, Known::Verdict));
-                    }
-                }
-                if let [d] = list(n, "declarations") {
-                    let Some(id) = d["id"].as_u64() else { return };
-                    if Self::is_sender(init, scope) {
-                        scope.insert(id, Known::Sender);
-                    } else if text(d, "storageLocation") == "storage" {
-                        scope.insert(id, Known::Storage(self.storage(init, scope).unwrap_or_else(|| Self::struct_name(d))));
-                    }
-                }
+                self.visit(&n["initialValue"], scope);
+                self.declare(n, scope, 0);
             }
             "IfStatement" => {
                 self.visit(&n["condition"], scope);
@@ -543,7 +686,7 @@ impl<'a> Walk<'a> {
                     self.guard(&n["condition"], false, false, scope);
                 }
                 // `caller != address(0)` is no condition at all.
-                let sure = Self::by_caller(&n["condition"], false, scope) == Some(Guard::Always);
+                let sure = self.by_caller(&n["condition"], false, scope, 0) == Some(Guard::Always);
                 self.branches += usize::from(!sure);
                 self.body(yes, scope);
                 self.body(no, scope);
@@ -639,8 +782,10 @@ fn surface(trees: &Trees) -> Vec<Value> {
     for t in &trees.all {
         index(&t.ast, &mut indexes[t.run]);
     }
-    let mut out = vec![];
-    for t in trees.all.iter().filter(|t| !is_dependency(&t.source)) {
+    let mut out: Vec<Value> = vec![];
+    let mut listed = BTreeSet::new();
+    // A file that several runs of the compiler needed is there once for each, and says the same in all of them.
+    for t in trees.all.iter().filter(|t| !is_dependency(&t.source) && listed.insert(&t.source)) {
         let (index, files) = (&indexes[t.run], &trees.files[t.run]);
         for c in list(&t.ast, "nodes").iter().filter(|n| kind(n) == "ContractDefinition" && n["contractKind"] != "interface") {
             let bases: Vec<Id> = list(c, "linearizedBaseContracts").iter().filter_map(Value::as_u64).collect();
@@ -663,6 +808,7 @@ fn surface(trees: &Trees) -> Vec<Value> {
                         loops: 0,
                         branches: 0,
                         budget: BUDGET,
+                        looks: Cell::new(LOOKS),
                     };
                     w.start(f);
                     let (file, line) = w.source(f).1;
@@ -672,7 +818,7 @@ fn surface(trees: &Trees) -> Vec<Value> {
                         "signature": signature(f), "kind": f["kind"], "mutability": f["stateMutability"], "file": file, "line": line,
                         "declaredIn": base["name"],
                         "modifiers": modifiers,
-                        "guards": facts.guards.iter().map(|(t, g)| json!({ "text": t, "how": g.name() })).collect::<Vec<_>>(),
+                        "guards": facts.guards.iter().map(|(t, g, m)| json!({ "text": t, "how": g.name(), "means": m })).collect::<Vec<_>>(),
                         "writes": facts.writes.iter().map(|(n, (f, l))| json!({ "name": n, "file": f, "line": l })).collect::<Vec<_>>(),
                         "lateWrites": facts.late_writes, "calls": facts.calls, "flags": facts.flags,
                     }));
@@ -688,6 +834,7 @@ fn surface(trees: &Trees) -> Vec<Value> {
                 loops: 0,
                 branches: 0,
                 budget: 0,
+                looks: Cell::new(0),
             };
             let line = probe.source(c).1 .1;
             out.push(json!({

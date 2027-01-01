@@ -17,6 +17,7 @@ mod experiment;
 mod forge;
 mod fork;
 mod fuzzers;
+mod lint;
 mod lsp;
 mod medusa;
 mod mutate;

@@ -45,7 +45,8 @@ const parts = ({ page, inPage }) => {
   const vars = d.locator('.dbg-vars')
   return {
     d, vars,
-    value: async (name) => (await vars.locator('tr', { has: page.locator('b', { hasText: new RegExp(`^${name.replace(/[[\]().]/g, '\\$&')}$`) }) }).locator('td').nth(1).innerText()).trim(),
+    /** Without the mark of one that has changed, which depends on what was read before. */
+    value: async (name) => (await vars.locator('tr', { has: page.locator('b', { hasText: new RegExp(`^${name.replace(/[[\]().]/g, '\\$&')}$`) }) }).locator('td').nth(1).innerText()).replace(/\s+changed$/, '').trim(),
     line: () => d.locator('.dbg-source-head .ellipsis').innerText(),
     /** Goes on to a line of src/Lab.sol, and waits for the variables of that step. */
     to: async (text) => {

@@ -1,6 +1,21 @@
 import { formatUnits } from 'viem'
 
 export const short = (h?: string | null, n = 4) => (!h ? '—' : h.length <= 2 + n * 2 ? h : `${h.slice(0, 2 + n)}…${h.slice(-n)}`)
+/** The end of each path that no other of them has: `Vault.sol`, or `old/Vault.sol` if there are two. */
+export function endings(paths: Iterable<string>): Map<string, string> {
+  const out = new Map<string, string>()
+  let left = [...new Set(paths)]
+  for (let n = 1; left.length; n++) {
+    const end = (p: string) => p.split('/').slice(-n).join('/')
+    const times = new Map<string, number>()
+    for (const p of left) times.set(end(p), (times.get(end(p)) ?? 0) + 1)
+    const done = (p: string) => times.get(end(p)) === 1 || end(p) === p
+    for (const p of left) if (done(p)) out.set(p, end(p))
+    left = left.filter((p) => !done(p))
+  }
+  return out
+}
+
 export const int = (n: number | bigint | string) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 0 })
 export const compact = (n: number) => (Math.abs(n) < 10_000 ? n.toLocaleString('en-US', { maximumFractionDigits: 2 }) : n.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 1 }))
 export function eth(wei: bigint | string, digits = 4): string {

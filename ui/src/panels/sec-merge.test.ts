@@ -12,6 +12,11 @@ describe('merge', () => {
     expect(out[0].sources.map((s) => s.tool)).toEqual(['forge lint', 'slither'])
   })
 
+  it('calls it silenced only if the project silences every tool that reports it', () => {
+    const of = (a: boolean, b: boolean) => merge([{ ...r('forge lint', 'tx-origin', 3), silenced: a }, { ...r('slither', 'tx-origin', 3), silenced: b }])[0].silenced
+    expect([of(true, true), of(true, false), of(false, true), of(false, false)]).toEqual([true, false, false, false])
+  })
+
   it('knows the names that Slither gives to the same flaw', () => {
     expect(merge([r('forge lint', 'reentrancy-no-eth', 19), r('slither', 'reentrancy-eth', 19)])).toHaveLength(1)
     expect(merge([r('forge lint', 'block-timestamp', 4), r('slither', 'timestamp', 4)])).toHaveLength(1)

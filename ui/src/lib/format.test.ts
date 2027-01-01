@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { clock, dateTime, setZone, time } from './format'
+import { clock, dateTime, endings, setZone, time } from './format'
 
 afterEach(() => setZone(null))
+
+it('names files by as much of their path as tells them apart', () => {
+  const [a, b, c, d] = ['src/libraries/Errors.sol', 'src/irm/libraries/Errors.sol', 'src/pre/libraries/Errors.sol', 'src/Vault.sol']
+  expect([...endings([a, b, c, d, d])].sort()).toEqual([[b, 'irm/libraries/Errors.sol'], [c, 'pre/libraries/Errors.sol'], [a, 'src/libraries/Errors.sol'], [d, 'Vault.sol']].sort())
+  // One is the end of the other.
+  expect([...endings(['A.sol', 'src/A.sol'])]).toEqual([['A.sol', 'A.sol'], ['src/A.sol', 'src/A.sol']])
+  expect(endings([]).size).toBe(0)
+})
 
 describe('times', () => {
   // Differences that no zone has, so that the browser's own rules cannot pass for these.

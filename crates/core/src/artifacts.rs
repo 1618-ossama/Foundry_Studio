@@ -45,7 +45,7 @@ type Seen<T> = (u64, SystemTime, T);
 pub struct Kept {
     artifacts: HashMap<PathBuf, Seen<Option<Arc<Artifact>>>>,
     infos: HashMap<PathBuf, Seen<Arc<Value>>>,
-    runs: HashMap<PathBuf, Seen<Arc<HashMap<String, String>>>>,
+    runs: HashMap<PathBuf, Seen<Arc<HashMap<String, Origin>>>>,
 }
 
 impl Kept {
@@ -57,16 +57,33 @@ impl Kept {
     }
 }
 
-/// Artifact file (relative to `out`) -> id of the run that produced it, from forge's cache.
-fn build_ids(cache: &Path) -> HashMap<String, String> {
+/// How an artifact came about.
+#[derive(Default, Clone)]
+struct Origin {
+    /// The id of the compiler run that produced it.
+    build: String,
+    /// With what belongs to every contract, and not with settings that are only for some. Then the compiler's version.
+    /// A contract that was compiled more than once is the one for which this is the greatest.
+    rank: (bool, Vec<u64>),
+}
+
+/// By artifact file, relative to `out`, from Forge's cache.
+fn origins(cache: &Path) -> HashMap<String, Origin> {
     let cache = read_json(cache).unwrap_or(Value::Null);
-    artifacts_of(&cache).map(|a| (a.path.to_string(), a.build.to_string())).collect()
+    let of = |a: Entry| Origin { build: a.build.to_string(), rank: (a.profile == "default", number(a.version)) };
+    artifacts_of(&cache).map(|a| (a.path.to_string(), of(a))).collect()
+}
+
+/// `0.8.30` is newer than `0.8.9`.
+pub(crate) fn number(version: &str) -> Vec<u64> {
+    version.split(['.', '+', '-']).map_while(|n| n.parse::<u64>().ok()).collect()
 }
 
 /// What Forge's cache says about one artifact.
 pub(crate) struct Entry<'a> {
     pub source: &'a str,
     pub version: &'a str,
+    pub profile: &'a str,
     /// Relative to `out`.
     pub path: &'a str,
     pub build: &'a str,
@@ -79,8 +96,8 @@ pub(crate) fn artifacts_of(cache: &Value) -> impl Iterator<Item = Entry<'_>> {
     // files > source > artifacts > contract > version > profile > { path, build_id }
     each(&cache["files"]).flat_map(|(source, f)| {
         each(&f["artifacts"]).flat_map(|(_, versions)| each(versions)).flat_map(move |(version, profiles)| {
-            each(profiles).filter_map(move |(_, a)| {
-                Some(Entry { source, version, path: a["path"].as_str()?, build: a["build_id"].as_str()? })
+            each(profiles).filter_map(move |(profile, a)| {
+                Some(Entry { source, version, profile, path: a["path"].as_str()?, build: a["build_id"].as_str()? })
             })
         })
     })
@@ -276,7 +293,10 @@ pub struct List {
 
 /// The contracts of a build, with the run that each comes from.
 pub(crate) struct Artifacts {
+    /// Each once.
     pub all: Vec<(Arc<Artifact>, String)>,
+    /// What else some of them were compiled to: by another compiler, or with settings that the project has for some files.
+    pub others: Vec<(Arc<Artifact>, String)>,
     /// Per compiler run: source index -> path, and the rewrites forge made before compiling.
     /// Indices restart with every run, and an incremental build leaves artifacts from several, so
     /// an index means nothing without its run.
@@ -296,13 +316,16 @@ impl Artifacts {
             v["key"] = json!(key);
             v
         };
-        let own = self.all.iter().filter(|(a, _)| !is_dependency(&a.source));
+        let own = |of: &[(Arc<Artifact>, String)]| -> Vec<Value> {
+            of.iter().filter(|(a, _)| !is_dependency(&a.source)).map(|(a, build)| one(a, build)).collect()
+        };
         // Lets the UI decode `vm.*` calls in test traces.
         let cheatcodes = self.all.iter().find(|(a, _)| is_dependency(&a.source) && !a.json.is_null());
         // An unnamed run is not always the same one.
         let known = |id: &String| !id.is_empty() && have.builds.contains(id);
         json!({
-            "contracts": own.map(|(a, build)| one(a, build)).collect::<Vec<_>>(),
+            "contracts": own(&self.all),
+            "others": own(&self.others),
             "builds": self.builds.iter().map(|(id, b)| (id.clone(), if known(id) { Value::Null } else { b.clone() })).collect::<serde_json::Map<_, _>>(),
             "cheatcodes": cheatcodes.map(|(a, build)| one(a, build)),
         })
@@ -340,7 +363,7 @@ impl Studio {
             kept.artifacts.insert(path, (len, at, a));
         }
 
-        let runs = remember(&mut kept.runs, &of.cache, build_ids).unwrap_or_default();
+        let runs = remember(&mut kept.runs, &of.cache, origins).unwrap_or_default();
         let mut builds = BTreeMap::new();
         let mut all = vec![];
         let mut exists: HashMap<&str, bool> = HashMap::new();
@@ -351,7 +374,7 @@ impl Studio {
                 continue;
             }
             let rel = path.strip_prefix(&of.out).unwrap_or(path).to_string_lossy();
-            let build = match runs.get(rel.as_ref()) {
+            let Origin { build, rank } = match runs.get(rel.as_ref()) {
                 None if of.aside => continue,
                 b => b.cloned().unwrap_or_default(),
             };
@@ -363,10 +386,15 @@ impl Studio {
             if let Some(id) = a.id.map(|i| i.to_string()).filter(|i| info["files"][i].is_null()) {
                 info["files"][id] = json!(a.source);
             }
-            all.push((a.clone(), build));
+            all.push((a.clone(), build, rank));
         }
-        all.sort_by(|(a, x), (b, y)| (&a.source, &a.name, x).cmp(&(&b.source, &b.name, y)));
-        Ok(Artifacts { all, builds })
+        all.sort_by(|(a, x, r), (b, y, s)| (&a.source, &a.name, s, x).cmp(&(&b.source, &b.name, r, y)));
+        let (mut first, mut others): (Vec<(Arc<Artifact>, String)>, Vec<_>) = (vec![], vec![]);
+        for (a, build, _) in all {
+            let again = first.last().is_some_and(|(b, _)| (&a.source, &a.name) == (&b.source, &b.name));
+            if again { &mut others } else { &mut first }.push((a, build));
+        }
+        Ok(Artifacts { all: first, others, builds })
     }
 
     pub(crate) fn contracts_list(&self, p: List) -> Result<Value> {

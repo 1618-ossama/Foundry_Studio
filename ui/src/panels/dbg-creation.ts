@@ -1,7 +1,7 @@
 // Which contract a constructor's frame runs, and where each step's code comes from.
 import { decodeAbiParameters, decodeFunctionData, parseAbi, toFunctionSelector, type AbiFunction, type AbiParameter, type Hex } from 'viem'
 import { formatValue } from '../lib/abi'
-import { matchCreation, type Step } from '../lib/evm'
+import { disassemble, matchCreation, type Step } from '../lib/evm'
 import { nameOf } from '../lib/names'
 import type { Contract } from '../types'
 import { memSlice, sourceStep, top, type Analysis, type Frame } from './dbg-trace'
@@ -14,6 +14,14 @@ export interface Creation {
   args?: string[]
   /** Why there is no source, in a sentence. */
   why?: string
+}
+
+/** Which of the things that a contract was compiled to has run: the one that has these instructions at these places. */
+export function versionThatRan(all: Contract[], steps: Pick<Step, 'pc' | 'op'>[]): Contract | undefined {
+  return all.find((c) => {
+    const at = new Map(disassemble(c.deployedBytecode).map((i) => [i.pc, i.op]))
+    return steps.every((s) => at.get(s.pc) === s.op)
+  })
 }
 
 const creations = new WeakMap<Contract, Contract>()

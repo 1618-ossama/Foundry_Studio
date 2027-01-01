@@ -5,7 +5,7 @@ import { Badge, Button, Check, cx, Empty, ErrorBox, Field, Note, Section, Select
 import { errText, int } from '../lib/format'
 import { build, openPanel, toast, useStore } from '../store'
 import { Findings } from './audit-findings'
-import { changes, CHECKLIST, decisions, evidence, FILE, open, outside, SEVERITIES, severity, undecided, type Answer, type Check as Topic, type Entry, type Surface } from './audit-model'
+import { changes, CHECKLIST, decisions, evidence, FILE, open, outside, reads, SEVERITIES, severity, silencedOf, undecided, type Answer, type Check as Topic, type Entry, type Surface } from './audit-model'
 import { inline, Place, SEVERITY, Text } from './audit-parts'
 import { gaps, markdown, page, versions, type Facts } from './audit-report'
 import { addIssue, begin, change, gather, record, reportFacts, useAudit } from './audit-state'
@@ -110,7 +110,7 @@ function SurfaceView() {
   return (
     <div>
       <Tabs value={filter} onValue={setFilter} tabs={[{ id: 'open', label: 'Anyone can change state' }, { id: 'changing', label: 'All that change state' }, { id: 'all', label: 'Everything' }]} />
-      <div className="pad"><p className="muted aud-text">Read from the code, following internal calls and modifiers. <b>Caller checked</b> means that a condition lets only certain accounts in; whether they are the right ones is for you to judge. <b>Depends on the caller</b> means that others can get past it in some cases.</p></div>
+      <div className="pad"><p className="muted aud-text">Read from the code, following internal calls and modifiers. <b>Caller checked</b> means that a condition lets only certain accounts in; whether they are the right ones is for you to judge. <b>Depends on the caller</b> means that others can get past it in some cases. <b>Relies on</b> names other contracts whose answer is taken for true, such as a price.</p></div>
       {contracts.map((c) => {
         const entries = c.entries.filter(show)
         return (
@@ -132,7 +132,7 @@ const who = (e: Entry): { tone: Tone; word: string } => {
 }
 
 function EntryView({ e, c }: { e: Entry; c: Surface }) {
-  const calls = outside(e)
+  const calls = outside(e), asked = reads(e)
   return (
     <div className="aud-entry" data-entry={`${c.name}.${e.signature}`}>
       <div className="row">
@@ -145,9 +145,10 @@ function EntryView({ e, c }: { e: Entry; c: Surface }) {
         <Button small kind="ghost" icon="plus" title="Record a finding about this function" onClick={() => addIssue({ file: e.file, line: e.line, title: `${c.name}.${e.signature.split('(')[0]}: ` }, false)}>Finding</Button>
       </div>
       {e.modifiers.length > 0 && <div className="aud-fact"><span>Modifiers</span><code>{e.modifiers.join(' ')}</code></div>}
-      {e.guards.length > 0 && <div className="aud-fact"><span>Checks</span><span>{e.guards.map((g) => <div key={g.text}><code>{g.text}</code></div>)}</span></div>}
+      {e.guards.length > 0 && <div className="aud-fact"><span>Checks</span><span>{e.guards.map((g) => <div key={g.text}><code>{g.text}</code>{g.means && <> <span className="muted">which asks</span> <code>{g.means}</code></>}</div>)}</span></div>}
       {e.writes.length > 0 && <div className="aud-fact"><span>Writes</span><code>{e.writes.map((w) => `${w.name}${e.lateWrites.includes(w.name) ? ' (after a call)' : ''}`).join(', ')}</code></div>}
       {calls.length > 0 && <div className="aud-fact"><span>Calls</span><span>{calls.map((x, n) => <div key={n}><code>{[x.to, x.name || x.kind].filter(Boolean).join('.')}</code>{x.kind === 'delegatecall' && ' runs code of another address on this storage'}{x.value && ' with ether'} <span className="muted">{x.file === e.file ? 'line' : `${x.file.split('/').pop()}, line`} {x.line}</span></div>)}</span></div>}
+      {asked.length > 0 && <div className="aud-fact"><span>Relies on</span><span>{asked.map((x, n) => <div key={n}><code>{[x.to, x.name].filter(Boolean).join('.')}</code> <span className="muted">{x.file === e.file ? 'line ' : `${x.file.split('/').pop()}, line `}{x.line}</span></div>)}</span></div>}
       {e.flags.some((f) => FLAGS[f]) && <div className="aud-fact"><span>Note</span><span>{e.flags.filter((f) => FLAGS[f]).map((f) => FLAGS[f]).join('; ')}</span></div>}
     </div>
   )
@@ -182,6 +183,7 @@ function TopicView({ c }: { c: Topic }) {
       {state.map(({ f, decision }, n) => (
         <div key={n} className="row">
           <Place file={f.file!} line={f.line ?? 1} /><span>{inline(f.message)}</span><span className="muted mono">{f.id}</span>
+          {f.silenced && !decision && <span className="muted">silenced by the project</span>}
           {decision && <button type="button" className="aud-link" onClick={() => showIssue(decision.issue.id)}><Decided of={decision} /></button>}
           {(!decision || asksAgain(decision)) && <><Button small kind="ghost" icon="plus" onClick={() => record(f, 'open', false)}>Finding</Button><Button small kind="ghost" onClick={() => record(f, 'rejected', false)}>{decision ? 'Still not a flaw' : 'Not a flaw'}</Button></>}
         </div>
@@ -212,11 +214,15 @@ function Report() {
     reportFacts(proofs, used).then((f) => live && setFacts(f), (e) => live && setError(errText(e)))
     return () => void (live = false)
   }, [asked, sources, contracts])
+  const scanner = (tool: string) => {
+    const n = silencedOf(tool, audit, findings), hidden = tool === 'forge lint' ? lint?.unread : 0
+    return `${TOOL_NAMES[tool] ?? tool}, for known patterns${n ? `. The project keeps it from reporting ${n} ${n === 1 ? 'thing' : 'things'} in scope, which ${n === 1 ? 'was' : 'were'} looked up as well` : ''}${hidden ? `. What ${hidden} ${hidden === 1 ? 'comment' : 'comments'} in the code keep it from reporting is not known` : ''}`
+  }
   const text = useMemo(() => markdown(audit, {
     sources: sources ?? {}, now: Date.now(), proofs: facts?.proofs, places,
-    tools: [lint && 'forge lint, for known patterns', ...Object.keys(external).map((t) => `${TOOL_NAMES[t] ?? t}, for known patterns`), coverage && `forge coverage: ${pct(ratios(coverage.filter((f) => audit.scope.some((id) => id.startsWith(`${f.file}:`)))).lines)} of the lines in scope`, mutation && `forge mutation testing: ${mutation.summary.killed} of ${mutation.summary.total} changes caught`, symbolic && 'forge symbolic testing', ...(facts ? versions(facts) : [])].filter((x): x is string => !!x),
-  }), [audit, sources, places, lint, external, coverage, mutation, symbolic, facts])
-  const missing = gaps(audit, { sources, places, undecided: left.reported.length, changed: left.changed.length })
+    tools: [lint && scanner('forge lint'), ...Object.keys(external).map(scanner), coverage && `forge coverage: ${pct(ratios(coverage.filter((f) => audit.scope.some((id) => id.startsWith(`${f.file}:`)))).lines)} of the lines in scope`, mutation && `forge mutation testing: ${mutation.summary.killed} of ${mutation.summary.total} changes caught`, symbolic && 'forge symbolic testing', ...(facts ? versions(facts) : [])].filter((x): x is string => !!x),
+  }), [audit, sources, places, lint, external, findings, coverage, mutation, symbolic, facts])
+  const missing = gaps(audit, { sources, places, undecided: left.reported.length, changed: left.changed.length, silenced: left.silenced.length })
   const save = async (path: string, as: (md: string, title: string) => string) => {
     // What is handed on goes without remote URLs, keys and the home folder.
     const { texts: [md, title] } = await call<{ texts: string[] }>('report.clean', { root: useStore.getState().project!.root, texts: [text, audit.title] })

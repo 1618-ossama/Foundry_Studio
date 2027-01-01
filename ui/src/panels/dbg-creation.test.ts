@@ -3,7 +3,7 @@ import { expect, test } from 'vitest'
 import lab from '../lab/artifacts.json'
 import { byteRangeToLines, creationFit, matchCreation, pcToRange, VM } from '../lib/evm'
 import type { Contract, StructLog } from '../types'
-import { codeAt, creationCode, creationName, findCreations } from './dbg-creation'
+import { codeAt, creationCode, creationName, findCreations, versionThatRan } from './dbg-creation'
 import { analyse, sourceStep } from './dbg-trace'
 
 const of = (name: keyof typeof lab.contracts) => ({ name, ...lab.contracts[name], lab: true }) as unknown as Contract
@@ -23,6 +23,16 @@ test('init code is recognised with arguments appended, also for a contract with 
 
 const fake = (name: string, bytecode: string, more: Partial<Contract> = {}) =>
   ({ name, source: `src/${name}.sol`, abi: [], bytecode: `0x${bytecode}`, deployedBytecode: '0x', sourceMap: '', creationSourceMap: '0:1:0', immutables: null, ...more }) as Contract
+
+test('of two versions of a contract, the one that ran is told by its instructions', () => {
+  const [paris, later] = [fake('A', '', { deployedBytecode: '0x60005b00' }), fake('A', '', { deployedBytecode: '0x5f5b00' })]
+  const ran = (...steps: [number, string][]) => versionThatRan([paris, later], steps.map(([pc, op]) => ({ pc, op })))
+  expect(ran([0, 'PUSH1'], [2, 'JUMPDEST'], [3, 'STOP'])).toBe(paris)
+  expect(ran([0, 'PUSH0'], [1, 'JUMPDEST'])).toBe(later)
+  // Nothing ran there, or neither of them did.
+  expect(ran()).toBe(paris)
+  expect(ran([0, 'ADD'])).toBeUndefined()
+})
 
 test('library places and metadata hashes are not compared', () => {
   const linked = fake('L', `6001__$${'a'.repeat(34)}$__6002`, { linkReferences: { 'src/M.sol': { M: [{ start: 2, length: 20 }] } } })

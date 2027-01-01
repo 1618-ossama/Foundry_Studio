@@ -3,7 +3,7 @@ import { closed, codeBlock, gaps, markdown, versions } from './audit-report'
 import type { Severity as Reported } from './sec-merge'
 import { places } from '../lib/solidity'
 import type { Test } from './tests-model'
-import { bases, bySeverity, CHECKLIST, create, decisions, evidence, mismatch, nextId, open, outcome, outdated, parse, placed, print, rating, regressionProof, severity, template, undecided, type Entry, type Issue, type Surface } from './audit-model'
+import { bases, bySeverity, CHECKLIST, create, decisions, evidence, mismatch, nextId, open, outcome, outdated, parse, placed, print, rating, regressionProof, severity, silencedOf, template, undecided, type Entry, type Issue, type Surface } from './audit-model'
 
 const issue = (o: Partial<Issue> = {}): Issue => ({ id: 'F-01', title: 'Bank can be drained', impact: 'high', likelihood: 'high', status: 'open', file: 'src/A.sol', line: 3, description: 'd', recommendation: 'r', ...o })
 const entry = (o: Partial<Entry> = {}): Entry => ({ signature: 'f()', kind: 'function', mutability: 'nonpayable', file: 'src/A.sol', line: 1, declaredIn: 'A', modifiers: [], guards: [], writes: [], lateWrites: [], calls: [], flags: [], ...o })
@@ -113,6 +113,17 @@ describe('one list with the scanners', () => {
   const one = (...sources: ReturnType<typeof report>[]) => ({ ...sources[0], sources })
   const both = one(report('reentrancy-eth', 19), report('reentrancy-eth', 21, 'high', 'src/A.sol', 'slither', [19, 21]))
   const lint = one(report('tx-origin', 11, 'medium'))
+
+  it('keeps what the project silences apart, until it is in the audit', () => {
+    const quiet = { ...lint, silenced: true, sources: lint.sources.map((s) => ({ ...s, silenced: true })) }
+    const style = { ...quiet, severity: 'info' as const }, other = { ...quiet, file: 'src/B.sol' }
+    const audit = { ...create('x', 1), scope: ['src/A.sol:A'] }, all = [both, quiet, style, other]
+    const u = undecided(audit, all)
+    expect([u.reported, u.silenced]).toEqual([[both], [quiet]])
+    expect([silencedOf('forge lint', audit, all), silencedOf('slither', audit, all)]).toEqual([2, 0])
+    const taken = { ...audit, issues: [issue({ file: 'src/A.sol', line: 11, origin: 'forge lint: tx-origin', status: 'open' })] }
+    expect(undecided(taken, [quiet]).silenced).toEqual([])
+  })
 
   /** What a linter finds in `text`: every cast to a smaller type. */
   const BANK = `contract Bank {
@@ -232,6 +243,7 @@ describe('one list with the scanners', () => {
     expect(undecided(create('x', 1)).reported).toEqual([])
     expect(gaps(create('x', 1), { undecided: 2 }).join()).toMatch(/2 things that scanners report are not decided/)
     expect(gaps(create('x', 1)).join()).not.toMatch(/scanners/)
+    expect(gaps(create('x', 1), { silenced: 1 }).join()).toMatch(/keeps scanners from reporting 1 risk in scope.*Security lists it/)
   })
 
   it('says in the report where the code is now, and when an accepted risk is no longer the same', () => {

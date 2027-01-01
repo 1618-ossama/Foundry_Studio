@@ -268,7 +268,7 @@ export async function identify(address: Hex): Promise<Contract | undefined> {
   const { contracts } = get()
   if (!identified.has(contracts)) identified.set(contracts, new Map())
   const cache = identified.get(contracts)!
-  if (!cache.has(code)) cache.set(code, shared.known().find((c) => codeMatches(code, c)) ?? null)
+  if (!cache.has(code)) cache.set(code, shared.compiled().find((c) => codeMatches(code, c)) ?? null)
   const hit = cache.get(code)
   if (!hit) return shared.of(label)
   if (!label?.kept && (label?.contract !== hit.name || !!label.lab !== !!hit.lab)) labelAddress(address, label && !label.contract ? label.name : hit.name, hit)

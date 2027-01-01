@@ -4,7 +4,7 @@
 //! as much. Two views need them, so they are asked for when one of these is looked at: from the compiler itself, which
 //! answers in a moment if it does not have to make any code.
 
-use crate::artifacts::{artifacts_of, is_dependency, read_json};
+use crate::artifacts::{artifacts_of, is_dependency, number, read_json};
 use crate::process::{command, spawn_tied};
 use crate::{Result, Studio};
 use serde::Deserialize;
@@ -33,7 +33,6 @@ pub(crate) struct Trees {
 
 /// The newest of some versions, such as `0.8.9` and `0.8.30`.
 fn newest<'a>(versions: impl Iterator<Item = &'a str>) -> Option<&'a str> {
-    let number = |v: &str| v.split(['.', '+', '-']).map_while(|n| n.parse::<u64>().ok()).collect::<Vec<_>>();
     versions.max_by_key(|v| number(v))
 }
 

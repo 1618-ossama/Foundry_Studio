@@ -1,4 +1,4 @@
-use crate::process::{strip_ansi, Output};
+use crate::process::Output;
 use crate::{Result, Studio, StudioError};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -154,7 +154,7 @@ pub(crate) fn unfamiliar(what: &str) -> StudioError {
     }
 }
 
-fn argv(parts: &[&str]) -> Vec<String> {
+pub(crate) fn argv(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| s.to_string()).collect()
 }
 
@@ -313,68 +313,6 @@ impl Studio {
         }
         // The text goes along so that it can be saved as it is.
         Ok(json!({ "files": files, "lcov": text }))
-    }
-
-    /// Findings, most severe first. Forge calls everything from high to low a "warning", so the only
-    /// way to learn the severity is to ask for one at a time; a run takes about 50 ms.
-    pub(crate) fn forge_lint(&self) -> Result<Value> {
-        const SEVERITIES: [(&str, &str); 6] =
-            [("high", "high"), ("med", "medium"), ("low", "low"), ("info", "info"), ("gas", "gas"), ("code-size", "size")];
-        let root = self.project_root()?;
-        let runs = std::thread::scope(|s| {
-            let root = &root;
-            SEVERITIES.map(|(flag, name)| s.spawn(move || self.lint(root, flag, name))).map(|h| h.join().unwrap())
-        });
-        let mut found = vec![];
-        for run in runs {
-            found.extend(run?);
-        }
-        Ok(json!(found))
-    }
-
-    fn lint(&self, root: &Path, flag: &str, severity: &str) -> Result<Vec<Value>> {
-        // A thread of its own.
-        let _held = crate::project::hold(root.to_path_buf());
-        let o = self.forge(argv(&["lint", "--json", "--severity", flag]), &[])?;
-        // One JSON diagnostic per line, on stdout or stderr depending on the release.
-        let diagnostics: Vec<Value> = o
-            .stdout
-            .lines()
-            .chain(o.stderr.lines())
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            .filter(Value::is_object)
-            .collect();
-        // "Nothing found" must never mean "nothing understood".
-        if diagnostics.iter().any(|v| !v["level"].is_string() || !v["spans"].is_array() || !v["message"].is_string()) {
-            return Err(unfamiliar("forge lint"));
-        }
-        // Source that does not parse is reported in the same format, but it is not a finding.
-        let errors: Vec<&str> =
-            diagnostics.iter().filter(|v| v["level"] == "error").filter_map(|v| v["rendered"].as_str()).collect();
-        if !errors.is_empty() {
-            return Err(StudioError::Tool {
-                message: "Nothing was scanned: the project does not compile".into(),
-                detail: strip_ansi(&errors.join("\n")),
-            });
-        }
-        if o.code != 0 && diagnostics.is_empty() {
-            // An older forge may not know every severity.
-            return if o.stderr.contains("invalid value") { Ok(vec![]) } else { Err(o.failure("forge lint")) };
-        }
-        let mut found: Vec<Value> = diagnostics
-            .iter()
-            .map(|v| {
-                let spans = v["spans"].as_array().map(Vec::as_slice).unwrap_or_default();
-                let span = spans.iter().find(|s| s["is_primary"] == true).or(spans.first()).unwrap_or(&Value::Null);
-                let file = span["file_name"].as_str().map(Path::new).map(|f| f.strip_prefix(root).unwrap_or(f));
-                json!({
-                    "severity": severity, "id": v["code"]["code"], "message": v["message"], "help": v["children"][0]["message"],
-                    "file": file, "line": span["line_start"], "column": span["column_start"],
-                })
-            })
-            .collect();
-        found.sort_by_key(|f| (f["file"].as_str().unwrap_or_default().to_string(), f["line"].as_u64()));
-        Ok(found)
     }
 }
 

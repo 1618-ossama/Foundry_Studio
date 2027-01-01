@@ -150,7 +150,7 @@ export interface Entry {
    * `caller`: only certain accounts get past. `origin`: the same, by tx.origin. `own`: anyone who names
    * themselves. `partly`: the caller matters, but others may get past, too.
    */
-  guards: { text: string; how: 'caller' | 'origin' | 'own' | 'partly' }[]
+  guards: { text: string; how: 'caller' | 'origin' | 'own' | 'partly'; /** What a helper looks at that answers it. */ means?: string | null }[]
   writes: { name: string; file: string; line: number }[]
   lateWrites: string[]
   calls: { kind: string; to: string; name: string; value: boolean; file: string; line: number }[]
@@ -162,6 +162,8 @@ export const changes = (e: Entry) => e.mutability !== 'view' && e.mutability !==
 export const open = (e: Entry) => changes(e) && !e.guards.some((g) => g.how === 'caller' || g.how === 'origin')
 /** Calls that hand control to code outside the project's knowledge. */
 export const outside = (e: Entry) => e.calls.filter((c) => c.kind !== 'view' && c.kind !== 'create')
+/** Questions to other contracts, such as for a price. What they answer is taken for true. */
+export const reads = (e: Entry) => e.calls.filter((c) => c.kind === 'view')
 
 // ---- checklist ----
 
@@ -300,17 +302,22 @@ export interface Undecided {
   reported: Scanned[]
   /** Called harmless, and not reported now: nobody has scanned yet, or it was written by hand. */
   changed: Issue[]
+  /** Risks in scope that the project keeps scanners from reporting, and that are not in the audit. */
+  silenced: Scanned[]
   /** All that is in the audit already. */
   known: Map<Scanned, Decision>
 }
+/** What a tool would report about the scope, if the project let it. */
+export const silencedOf = (tool: string, audit: Audit, all: Scanned[] = []) => all.filter((f) => f.sources.some((s) => s.tool === tool && s.silenced) && inScope(new Set(audit.scope), f.file)).length
 export function undecided(audit: Audit, all: Scanned[] = [], places: Record<string, Placed> = {}): Undecided {
   const scope = new Set(audit.scope), known = decisions(audit.issues, all)
   const holds = (d?: Decision) => !!d && (d.sure || d.issue.status !== 'rejected')
-  const reported = all
+  const open = all
     .filter((f) => RISK.includes(f.severity) && (!scope.size || inScope(scope, f.file)) && !holds(known.get(f)))
     .sort((a, b) => RISK.indexOf(a.severity) - RISK.indexOf(b.severity))
+  const silenced = open.filter((f) => f.silenced && !known.get(f)), reported = open.filter((f) => !silenced.includes(f))
   const shown = new Set(reported.map((f) => known.get(f)?.issue))
-  return { reported, known, changed: audit.issues.filter((i) => i.status === 'rejected' && !shown.has(i) && !!outdated(i, places[i.id])) }
+  return { reported, silenced, known, changed: audit.issues.filter((i) => i.status === 'rejected' && !shown.has(i) && !!outdated(i, places[i.id])) }
 }
 
 /** Rated as the scanner does, until somebody has thought about it. */

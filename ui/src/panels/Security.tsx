@@ -5,7 +5,7 @@ import { Badge, Button, cx, Empty, ErrorBox, Field, Note, Section, Slider, Split
 import { errText, int } from '../lib/format'
 import { labContract, labDeclaration, openPanel, openProblems, openTx, useStore } from '../store'
 import { decisions } from './audit-model'
-import { inline } from './audit-parts'
+import { inline, useShort } from './audit-parts'
 import { useAudit } from './audit-state'
 import { scan, useScan } from './scan-state'
 import { Analysers } from './sec-analysers'
@@ -47,20 +47,24 @@ function Findings({ onDemo }: { onDemo: (id: string) => void }) {
   const fsVersion = useStore((s) => s.fsVersion)
   const { lint, external, findings, busy, error } = useScan()
   const issues = useAudit((s) => s.audit?.issues)
-  const [view, setView] = useState<'risks' | 'other' | 'aside'>('risks')
+  const [view, setView] = useState<'risks' | 'other' | 'silenced' | 'aside'>('risks')
   const [picked, setPicked] = useState<string>()
   const [ref, width] = useWidth()
+  const short = useShort()
   useEffect(() => setPicked(undefined), [lint?.found])
 
   const found = findings ?? []
   const inAudit = useMemo(() => decisions(issues ?? [], found), [findings, issues])
   const aside = found.filter((f) => inAudit.get(f)?.issue.status === 'rejected' && !asksAgain(inAudit.get(f)))
-  const rest = found.filter((f) => !aside.includes(f))
+  // Once it is in the audit, it is like any other.
+  const silenced = found.filter((f) => f.silenced && !inAudit.get(f))
+  const rest = found.filter((f) => !aside.includes(f) && !silenced.includes(f))
   const count = (s: Severity) => rest.filter((f) => f.severity === s).length
   const risks = rest.filter((f) => RISKS.includes(f.severity))
   const other = rest.filter((f) => !RISKS.includes(f.severity))
-  const at = view === 'aside' && !aside.length ? 'risks' : view
-  const shown = at === 'risks' ? risks : at === 'other' ? other : aside
+  const at = (view === 'aside' && !aside.length) || (view === 'silenced' && !silenced.length) ? 'risks' : view
+  const shown = { risks, other, silenced, aside }[at]
+  const quiet = silenced.filter((f) => RISKS.includes(f.severity)).length, unread = lint?.unread ?? 0
   const groups = ORDER.map((s) => ({ s, group: shown.filter((f) => f.severity === s) })).filter((g) => g.group.length)
   const current = shown.find((f) => keyOf(f) === picked) ?? groups[0]?.group[0]
   const narrow = width < 760
@@ -72,7 +76,7 @@ function Findings({ onDemo }: { onDemo: (id: string) => void }) {
           <div className="sec-group"><Badge tone={SEVERITY[s].tone}>{SEVERITY[s].word}</Badge><span className="count">{group.length}</span></div>
           {group.map((f, i) => (
             <button key={i} type="button" className={cx('sec-find', f === current && 'on')} aria-pressed={f === current} onClick={() => setPicked(keyOf(f))}>
-              <span>{inline(f.message)}</span><span className="mono nowrap">{f.file && `${f.file.split('/').pop()}:${f.line}`}</span><span className="mono">{f.id}</span>
+              <span>{inline(f.message)}</span><span className="mono nowrap">{f.file && `${short(f.file)}:${f.line}`}</span><span className="mono">{f.id}</span>
               {inAudit.get(f) && <Decided of={inAudit.get(f)!} />}
               {Object.keys(external).length > 0 && <span className="muted nowrap">{sourcesOf(f)}</span>}
             </button>
@@ -103,11 +107,13 @@ function Findings({ onDemo }: { onDemo: (id: string) => void }) {
               <Stat label="High" value={int(count('high'))} /><Stat label="Medium" value={int(count('medium'))} /><Stat label="Low" value={int(count('low'))} />
               <Stat label="Style, gas and size" value={int(other.length)} />
             </Stats>
+            {silenced.length > 0 && <Note tone="warning"><div className="row"><span>The project keeps scanners from reporting {[quiet > 0 && `${int(quiet)} ${quiet === 1 ? 'risk' : 'risks'}`, silenced.length > quiet && `${int(silenced.length - quiet)} about style, gas and size`].filter(Boolean).join(' and ')}, by its settings or by comments in the code. That is not counted above.</span><Button small onClick={() => setView('silenced')}>Show</Button></div></Note>}
+            {unread > 0 && <Note tone="warning">{unread === 1 ? 'A comment in the code keeps' : `${int(unread)} comments in the code keep`} <code>forge lint</code> from reporting something. What that is could not be found out, as the project uses files outside of its folder. Search for <code>forge-lint:</code> in the explorer.</Note>}
           </div>
-          <Tabs value={at} onValue={setView} tabs={[{ id: 'risks', label: 'Risks', count: risks.length }, { id: 'other', label: 'Style, gas and size', count: other.length }, ...(aside.length ? [{ id: 'aside' as const, label: 'Not a flaw', count: aside.length }] : [])]} />
+          <Tabs value={at} onValue={setView} tabs={[{ id: 'risks', label: 'Risks', count: risks.length }, { id: 'other', label: 'Style, gas and size', count: other.length }, ...(silenced.length ? [{ id: 'silenced' as const, label: 'Silenced by the project', count: silenced.length }] : []), ...(aside.length ? [{ id: 'aside' as const, label: 'Not a flaw', count: aside.length }] : [])]} />
           <div className="grow">
             {!current
-              ? <Empty icon="check" title={at === 'risks' ? aside.length ? 'Everything else is set aside' : 'No known risk patterns found' : 'Nothing to report'}>{at === 'risks' && <p>That is a good start, not proof of safety: logic errors, economic attacks and missing access rules look like ordinary code to a linter.</p>}</Empty>
+              ? <Empty icon="check" title={at === 'risks' ? aside.length ? 'Everything else is set aside' : quiet || unread ? 'Nothing else' : 'No known risk patterns found' : 'Nothing to report'}>{at === 'risks' && <p>That is a good start, not proof of safety: logic errors, economic attacks and missing access rules look like ordinary code to a linter.</p>}</Empty>
               : <Split key={String(narrow)} vertical={narrow} size={narrow ? 34 : 40}>{[list, <ScanDetail key={keyOf(current)} finding={current} decision={inAudit.get(current)} onDemo={onDemo} />]}</Split>}
           </div>
         </>

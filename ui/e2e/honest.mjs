@@ -52,7 +52,7 @@ async function outcomes(studio) {
   assert.equal(await errors.count(), 1)
 
   // Without artifacts: the fuzzers have nothing to offer, and the reason is the build.
-  await inPage(() => window.studio.adoptContracts({ contracts: [], builds: {}, cheatcodes: null }))
+  await inPage(() => window.studio.adoptContracts({ contracts: [], others: [], builds: {}, cheatcodes: null }))
   const tests = await open('tests')
   await tab(tests, 'Medusa and Echidna')
   await tests.getByText('The build failed').waitFor()

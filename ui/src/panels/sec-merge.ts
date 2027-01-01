@@ -16,6 +16,8 @@ export interface Report {
   lines?: number[]
   /** The code at `line` when this was reported. */
   anchor?: Anchor
+  /** The project keeps the tool from reporting it, by its settings or by a comment in the code. Of a finding: every tool that has it. */
+  silenced?: boolean
 }
 /** One place and one kind of flaw. `id`, `message` and the position come from the first source. */
 export interface Finding extends Report { sources: Report[] }
@@ -54,6 +56,7 @@ export function merge(reports: Report[]): Finding[] {
     if (same) {
       same.finding.sources.push(r)
       if (ORDER.indexOf(r.severity) < ORDER.indexOf(same.finding.severity)) same.finding.severity = r.severity
+      same.finding.silenced &&= r.silenced
       lines.forEach((l) => same.lines.add(l))
     } else {
       const finding = { ...r, sources: [r] }

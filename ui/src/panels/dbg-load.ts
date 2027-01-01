@@ -7,7 +7,7 @@ import { completed, have, type Build, type Sent } from '../lib/built'
 import { upgrade } from '../lib/upgrades'
 import { get, isEarly, LAB, loadContracts, shared, type DebugTarget, type Label } from '../store'
 import type { Contract, TxRequest } from '../types'
-import { findCreations } from './dbg-creation'
+import { findCreations, versionThatRan } from './dbg-creation'
 import { analyse, readItems, type Analysis } from './dbg-trace'
 import type { Compiled } from './dbg-vars-model'
 import { cancelJob } from './tests-state'
@@ -101,8 +101,14 @@ async function loadTest(target: TestTarget): Promise<Run> {
   const { from, to, input } = r, trace = readErrors(r.trace)
   const value = BigInt(r.value)
   const analysis = analyse(trace, { to, input, value, gasLimit: r.gasLimit, forge: { rules: upgrade(r.rules) } }, trace.memory)
+  // Forge says which contract is where, but not which of several things that it was compiled to.
+  for (const [address, c] of artifacts.others.length ? Object.entries(contracts) : []) {
+    const others = artifacts.others.filter((x) => x.name === c.name && x.source === c.source)
+    const ran = analysis.steps.filter((s, k) => s.codeAddress?.toLowerCase() === address && !analysis.frames[analysis.frameOf[k]].type.startsWith('CREATE'))
+    if (others.length) contracts[address] = versionThatRan([c, ...others], ran) ?? c
+  }
   await readItems(analysis, (f) => (f.type.startsWith('CREATE') ? f.input : contracts[f.codeAddress ?? '']?.deployedBytecode))
-  findCreations(analysis, { memory: trace.memory, contracts: [...artifacts.contracts, ...LAB] })
+  findCreations(analysis, { memory: trace.memory, contracts: [...artifacts.contracts, ...artifacts.others, ...LAB] })
   // Forge names an account by its runtime code, and a constructor that failed leaves none to go by.
   for (const f of analysis.frames) {
     const c = f.creation && f.storageAddress ? artifacts.contracts.find((x) => x.source === f.creation!.code?.source && x.name === f.creation!.name) : undefined
@@ -145,7 +151,7 @@ export async function load(target: DebugTarget): Promise<Run> {
   }
   const analysis = analyse(trace, { to, input, value, created, gasLimit: gasLimit && Number(gasLimit) }, trace.memory)
   await readItems(analysis, (f) => (f.type.startsWith('CREATE') ? f.input : f.id === 0 && code ? code : rpc<Hex>('eth_getCode', f.codeAddress, 'latest').catch(() => undefined)))
-  findCreations(analysis, { memory: trace.memory, contracts: shared.known(), imported: !!get().imported.length })
+  findCreations(analysis, { memory: trace.memory, contracts: shared.compiled(), imported: !!get().imported.length })
   const calleeHasCode = !trace.structLogs.length && !!to && (await rpc<Hex>('eth_getCode', to, 'latest')) !== '0x'
   const reason = trace.failed ? decodeRevert(trace.returnValue, shared.known()) ?? analysis.steps.at(-1)?.error : undefined
   return { ...analysis, id: ++ids, target, from, to, input, value, gasLimit, place, block, doubt: await doubt, trace, calleeHasCode, reason }

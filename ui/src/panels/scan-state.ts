@@ -6,8 +6,8 @@ import { places } from '../lib/solidity'
 import { get, refreshFiles, useStore } from '../store'
 import { merge, type Finding, type Report } from './sec-merge'
 
-/** `version` is that of the files (`fsVersion`) when it began. */
-export interface Result { found: Report[]; version: number }
+/** `version` is that of the files (`fsVersion`) when it began. `unread` are comments that silence something which could not be found out. */
+export interface Result { found: Report[]; version: number; unread?: number }
 interface State {
   lint?: Result
   /** Of analysers that are not part of Foundry, by name. */
@@ -43,8 +43,9 @@ async function lint() {
   const root = get().project?.root, version = get().fsVersion
   put({ busy: true, error: undefined })
   try {
-    const found = await anchored((await call<Omit<Report, 'tool'>[]>('forge.lint')).map((f) => ({ ...f, tool: 'forge lint' })))
-    if (get().project?.root === root) put({ lint: { found, version }, busy: false })
+    const r = await call<{ found: Omit<Report, 'tool'>[]; unread: number }>('forge.lint')
+    const found = await anchored(r.found.map((f) => ({ ...f, tool: 'forge lint' })))
+    if (get().project?.root === root) put({ lint: { found, version, unread: r.unread }, busy: false })
   } catch (e) {
     if (get().project?.root === root) put({ lint: undefined, busy: false, error: { message: errText(e), detail: (e as { detail?: string }).detail } })
     throw e

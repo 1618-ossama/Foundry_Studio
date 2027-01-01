@@ -1,6 +1,8 @@
 //! Static analysers that are not part of Foundry. They are used only if the user installed them; each
 //! run is a job like any other, so it streams its log and can be cancelled.
 
+use crate::artifacts::read_json;
+use crate::lint::{silenced, Sources};
 use crate::process::{first_line, path_with, strip_ansi, Output};
 use crate::{Result, Studio, StudioError};
 use serde::{Deserialize, Serialize};
@@ -55,10 +57,6 @@ impl Studio {
         // Slither does not overwrite a report.
         let _ = std::fs::remove_dir_all(&scratch);
         std::fs::create_dir_all(&scratch)?;
-        let report = scratch.join("report.json");
-        let out = report.to_string_lossy().into_owned();
-        // It would otherwise start with `forge clean`, and report findings through its exit code.
-        let args = [".", "--json", &out, "--skip-clean", "--exclude-dependencies", "--fail-none"];
 
         // It calls `forge` by name.
         let path = path_with(&[self.resolve_tool("forge")?.0])?;
@@ -69,14 +67,52 @@ impl Studio {
             ("FOUNDRY_BUILD_INFO_PATH", place("out/build-info")),
             ("FOUNDRY_CACHE_PATH", place("cache")),
         ];
-        let args: Vec<String> = args.map(String::from).into();
-        let run = self.run_bin(&bin, name, &args, &env, Some(&root), true);
-        let text = std::fs::read_to_string(&report);
+        let run = |more: &[String]| -> Result<Vec<Finding>> {
+            let report = scratch.join(format!("report-{}.json", more.len()));
+            let out = report.to_string_lossy().into_owned();
+            // It would otherwise start with `forge clean`, and report findings through its exit code.
+            let args = [".", "--json", &out, "--skip-clean", "--exclude-dependencies", "--fail-none"];
+            let args = [args.map(String::from).as_slice(), more].concat();
+            let o = self.run_bin(&bin, name, &args, &env, Some(&root), true)?;
+            let text = std::fs::read_to_string(&report).ok();
+            parse_slither(&text.and_then(|t| serde_json::from_str(&t).ok()).ok_or_else(|| no_report(&o))?)
+        };
+        let found = run(&[]).and_then(|wanted| {
+            let Some(settings) = silencing(&root) else { return Ok(wanted) };
+            let file = scratch.join("settings.json");
+            std::fs::write(&file, settings.to_string())?;
+            let more = ["--show-ignored-findings", "--config-file", &file.to_string_lossy()].map(String::from);
+            let mut all = run(&more)?;
+            let marks = silenced(&all, &wanted, |f| (f.id.clone(), f.file.clone(), f.line, f.message.clone()));
+            all.iter_mut().zip(marks).for_each(|(f, silenced)| f.silenced = silenced);
+            Ok(all)
+        });
         let _ = std::fs::remove_dir_all(&scratch);
-        let o = run?;
-        let json: Value = text.ok().and_then(|t| serde_json::from_str(&t).ok()).ok_or_else(|| no_report(&o))?;
-        Ok(json!(parse_slither(&json)?))
+        Ok(json!(found?))
     }
+}
+
+/// If the project keeps Slither from reporting something, its settings without that.
+fn silencing(root: &Path) -> Option<Value> {
+    const KEYS: [&str; 10] = [
+        "detectors_to_run",
+        "detectors_to_exclude",
+        "detectors_to_include",
+        "exclude_informational",
+        "exclude_optimization",
+        "exclude_low",
+        "exclude_medium",
+        "exclude_high",
+        "filter_paths",
+        "include_paths",
+    ];
+    let mut settings = ["slither.config.json", "slither.conf.json"].iter().find_map(|f| read_json(&root.join(f)));
+    let set = settings.as_mut().and_then(Value::as_object_mut);
+    let limited = set.is_some_and(|s| KEYS.iter().filter(|k| s.remove(**k).is_some()).count() > 0);
+    // What was set aside one by one is in these files.
+    let triage = settings.as_ref().and_then(|s| s["triage_database"].as_str()).unwrap_or("slither.db.json");
+    let aside = [triage, "export.sarif.sarifexplorer"].iter().any(|f| root.join(f).is_file());
+    (limited || aside || Sources::of(root).count("slither-disable") > 0).then(|| settings.unwrap_or_else(|| json!({})))
 }
 
 /// What it prints on failure is a stack trace, so the message has to say where to look.
@@ -111,6 +147,8 @@ pub struct Finding {
     column: Option<u64>,
     /// Every line the tool points at, so that another tool naming any of them is recognised.
     lines: Vec<u64>,
+    /// The project does not want to hear of it.
+    silenced: bool,
 }
 
 /// `Reentrancy in A.f() (src/A.sol#1-9):` without the positions, which are shown separately.
@@ -166,6 +204,7 @@ fn parse_slither(report: &Value) -> Result<Vec<Finding>> {
                 line,
                 column: at.and_then(|e| e["source_mapping"]["starting_column"].as_u64()),
                 lines,
+                silenced: false,
             }
         })
         .collect())

@@ -186,7 +186,9 @@ fn lint_reports_findings_by_severity() {
     let (s, _, dir) = studio();
     open(&s, &dir, "security-lab");
     let v = s.call("forge.lint", Value::Null).unwrap();
-    let at = |id: &str| v.as_array().unwrap().iter().find(|f| f["id"] == id).unwrap_or_else(|| panic!("no {id} in {v:#}"));
+    let at =
+        |id: &str| v["found"].as_array().unwrap().iter().find(|f| f["id"] == id).unwrap_or_else(|| panic!("no {id} in {v:#}"));
+    assert!(v["found"].as_array().unwrap().iter().all(|f| f["silenced"] == false) && v["unread"] == 0);
     let reentrancy = at("reentrancy-eth");
     assert_eq!((&reentrancy["severity"], &reentrancy["file"]), (&json!("high"), &json!("src/Reentrancy.sol")));
     let line = reentrancy["line"].as_u64().unwrap() as usize;
@@ -199,6 +201,73 @@ fn lint_reports_findings_by_severity() {
     let e = s.call("forge.lint", Value::Null).unwrap_err();
     assert!(e.to_string().contains("does not compile"), "a syntax error is not a finding: {e}");
     assert!(e.to_json()["detail"].as_str().unwrap().contains("Bad.sol"));
+}
+
+/// What the settings or comments of a project switch off is found and marked, with every place as it is in the project.
+#[test]
+fn what_a_project_silences_is_not_lost() {
+    let (s, _, dir) = studio();
+    open(&s, &dir, "security-lab");
+    let p = dir.path().join("p");
+    let scan = || {
+        let v = s.call("forge.lint", Value::Null).unwrap();
+        let place =
+            |f: &Value| (f["id"].as_str().unwrap().to_string(), f["file"].as_str().unwrap_or("").to_string(), f["line"].as_u64());
+        let (mut heard, mut silenced) = (vec![], vec![]);
+        for f in v["found"].as_array().unwrap() {
+            if f["silenced"] == true { &mut silenced } else { &mut heard }.push(place(f));
+        }
+        heard.sort();
+        silenced.sort();
+        (heard, silenced, v["unread"].as_u64().unwrap())
+    };
+    let (all, none, _) = scan();
+    assert!(none.is_empty() && all.iter().any(|f| f.0 == "reentrancy-eth"));
+
+    let toml = std::fs::read_to_string(p.join("foundry.toml")).unwrap();
+    let with = |more: &str| std::fs::write(p.join("foundry.toml"), format!("{toml}\n[lint]\n{more}\n")).unwrap();
+    with("exclude_lints = [\"reentrancy-eth\", \"tx-origin\"]\nignore = [\"src/SpotOracle.sol\"]");
+    let (heard, silenced, unread) = scan();
+    assert!(silenced.iter().any(|f| f.0 == "reentrancy-eth") && silenced.iter().any(|f| f.0 == "tx-origin"));
+    assert!(silenced.iter().any(|f| f.1 == "src/SpotOracle.sol") && !heard.iter().any(|f| f.1 == "src/SpotOracle.sol"));
+    let mut both = [heard, silenced].concat();
+    both.sort();
+    assert_eq!((both, unread), (all.clone(), 0), "nothing is lost, and nothing is there twice");
+
+    // By a comment in the code, which takes a line, and by one in front of the whole file.
+    std::fs::write(p.join("foundry.toml"), &toml).unwrap();
+    let file = p.join("src/TxOrigin.sol");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let at = all.iter().find(|f| f.0 == "tx-origin").unwrap().2.unwrap() as usize;
+    let mut lines: Vec<&str> = text.lines().collect();
+    lines.insert(at - 1, "        // forge-lint: disable-next-line(tx-origin)");
+    std::fs::write(&file, lines.join("\n")).unwrap();
+    let (heard, silenced, unread) = scan();
+    assert_eq!((silenced, unread), (vec![("tx-origin".into(), "src/TxOrigin.sol".into(), Some(at as u64 + 1))], 0));
+    assert_eq!(heard.len(), all.len() - 1);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), lines.join("\n"), "the project is left alone");
+
+    // A project that reaches out of its folder cannot be copied. Then it is said how many comments there are.
+    std::fs::create_dir(dir.path().join("shared")).unwrap();
+    let head = "// SPDX-License-Identifier: MIT\npragma solidity ^0.8.20;\n";
+    std::fs::write(dir.path().join("shared/Out.sol"), format!("{head}contract Out {{}}\n")).unwrap();
+    std::fs::write(
+        p.join("src/Reach.sol"),
+        format!("{head}import {{Out}} from \"shared/Out.sol\";\ncontract Reach is Out {{}}\n"),
+    )
+    .unwrap();
+    with("");
+    let text = std::fs::read_to_string(p.join("foundry.toml")).unwrap();
+    std::fs::write(
+        p.join("foundry.toml"),
+        text.replacen("[profile.default]", "[profile.default]\nallow_paths = [\"..\"]\nremappings = [\"shared/=../shared/\"]", 1),
+    )
+    .unwrap();
+    let (heard, silenced, unread) = scan();
+    assert_eq!((silenced.len(), unread), (0, 1), "{heard:?}");
+    assert!(heard.iter().any(|f| f.0 == "reentrancy-eth"));
+    let left = std::fs::read_dir(dir.path().join("data")).unwrap().flatten().filter(|e| e.path().join("foundry.toml").exists());
+    assert_eq!(left.count(), 0, "no copy stays");
 }
 
 #[test]
@@ -598,7 +667,8 @@ fn anvils(chain_id: u64) -> Vec<String> {
 #[test]
 fn extra_chains_run_beside_the_main_node() {
     let (s, _, _dir) = studio();
-    let base = 800_000 + u64::from(std::process::id()) % 90_000;
+    // Two for each run, as another may go on beside this one.
+    let base = 800_000 + u64::from(std::process::id()) % 45_000 * 2;
     let main = s.call("anvil.start", json!({})).unwrap();
     let a = s.call("networks.start", json!({ "name": "A", "chainId": base })).unwrap();
     let b = s.call("networks.start", json!({ "chainId": base + 1 })).unwrap();
@@ -1320,6 +1390,31 @@ fn slither_reports_the_flaws_of_the_security_lab() {
         .flatten()
         .all(|e| { !e.file_name().to_string_lossy().starts_with("analyse-") }));
 
+    // What the project silences comes as well, and is marked: by its settings, by a file, and by a comment.
+    assert!(found.as_array().unwrap().iter().all(|f| f["silenced"] == false));
+    let p = dir.path().join("p");
+    let settings = r#"{ "detectors_to_exclude": "reentrancy-eth", "filter_paths": "SpotOracle" }"#;
+    std::fs::write(p.join("slither.config.json"), settings).unwrap();
+    let file = p.join("src/TxOrigin.sol");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut lines: Vec<&str> = text.lines().collect();
+    lines.insert(10, "        // slither-disable-next-line tx-origin");
+    std::fs::write(&file, lines.join("\n")).unwrap();
+    let again = s.call("analysers.run", json!({ "tool": "slither" })).unwrap();
+    assert_eq!(again.as_array().unwrap().len(), found.as_array().unwrap().len());
+    let silenced: Value = again.as_array().unwrap().iter().filter(|f| f["silenced"] == true).cloned().collect();
+    assert_eq!(
+        places(&silenced),
+        [
+            at("divide-before-multiply", "SpotOracle", 29),
+            at("divide-before-multiply", "SpotOracle", 49),
+            at("reentrancy-eth", "Reentrancy", 19),
+            // It names every file, so the one that is filtered takes it along.
+            at("solc-version", "Reentrancy", 2),
+            at("tx-origin", "TxOrigin", 12),
+        ]
+    );
+
     s.call("project.write", json!({ "path": "src/Bad.sol", "content": "contract { nope" })).unwrap();
     let e = s.call("analysers.run", json!({ "tool": "slither" })).unwrap_err();
     assert!(e.to_string().starts_with("Slither could not analyse the project"), "{e}");
@@ -1784,6 +1879,152 @@ fn the_attack_surface_follows_what_functions_do() {
     assert_eq!(f("has(bytes32,address)")["declaredIn"], "Roles");
     let line = f("late(address)")["line"].as_u64().unwrap() as usize;
     assert!(SURFACE.lines().nth(line - 1).unwrap().contains("function late"));
+}
+
+/// Forge writes a contract down once for each compiler and each group of settings that needed it.
+#[test]
+fn a_contract_compiled_more_than_once_is_listed_once() {
+    let (s, _, dir) = studio();
+    open(&s, &dir, "starter");
+    let p = dir.path().join("p");
+    let head = "// SPDX-License-Identifier: MIT\npragma solidity ^0.8.20;\n";
+    let write = |path: &str, text: &str| std::fs::write(p.join(path), format!("{head}{text}")).unwrap();
+    write("src/Shared.sol", "library Shared { function one() external pure returns (uint256) { return 1; } }");
+    write("src/Old.sol", "import {Shared} from \"./Shared.sol\";\ncontract Old { function a() external pure returns (uint256) { return Shared.one(); } }");
+    write("src/New.sol", "import {Shared} from \"./Shared.sol\";\ncontract New { function b() external pure returns (uint256) { return Shared.one() + 1; } }");
+    let toml = std::fs::read_to_string(p.join("foundry.toml")).unwrap().replacen(
+        "[profile.default]",
+        "[profile.default]\nevm_version = \"cancun\"\nadditional_compiler_profiles = [{ name = \"before\", evm_version = \"paris\" }]\ncompilation_restrictions = [{ paths = \"src/Old.sol\", evm_version = \"paris\" }]",
+        1,
+    );
+    std::fs::write(p.join("foundry.toml"), toml).unwrap();
+    let built = s.call("forge.build", json!({})).unwrap();
+    assert_eq!(built["ok"], true, "{built:#}");
+    let list = s.call("contracts.list", json!({})).unwrap();
+    let ids = |key: &str| -> Vec<String> {
+        let all = list[key].as_array().unwrap().iter().filter(|c| c["test"] == false);
+        all.map(|c| format!("{}:{}", c["source"].as_str().unwrap(), c["name"].as_str().unwrap())).collect()
+    };
+    assert_eq!(ids("contracts"), ["src/New.sol:New", "src/Old.sol:Old", "src/Shared.sol:Shared", "src/Vault.sol:Vault"]);
+    assert_eq!(ids("others"), ["src/Shared.sol:Shared"]);
+    let code = |key: &str| {
+        let all = list[key].as_array().unwrap();
+        all.iter().find(|c| c["name"] == "Shared").unwrap()["deployedBytecode"].as_str().unwrap().to_string()
+    };
+    // PUSH0 came after Paris. The one in the list has the settings that hold for everything.
+    assert!(code("contracts").starts_with("0x73") && code("contracts").contains("5f") && !code("others").contains("5f80fd"));
+    assert_ne!(code("contracts"), code("others"));
+    // What the page has is only named, in both lists.
+    let key = |k: &str, n: &str| list[k].as_array().unwrap().iter().find(|c| c["name"] == n).unwrap()["key"].clone();
+    let again = s
+        .call("contracts.list", json!({ "have": { "contracts": [key("contracts", "Shared"), key("others", "Shared")] } }))
+        .unwrap();
+    assert!(again["contracts"].as_array().unwrap().contains(&key("contracts", "Shared")));
+    assert_eq!(again["others"], json!([key("others", "Shared")]));
+    let surface = s.call("audit.surface", Value::Null).unwrap();
+    let shared = surface.as_array().unwrap().iter().filter(|c| c["name"] == "Shared").count();
+    assert_eq!(shared, 1);
+}
+
+const HELPERS: &str = r#"// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+interface IOracle { function price() external view returns (uint256); }
+library Who { function isBoss(address a, address boss) internal pure returns (bool) { return a == boss; } }
+abstract contract Base { function _allowed() internal view virtual returns (bool) { return true; } }
+contract Pool is Base {
+    mapping(address => mapping(address => bool)) isAuthorized;
+    mapping(address => bool) banned; mapping(address => uint256) rank;
+    address owner = msg.sender; address[] bosses; bool paused; bool openToAll;
+    uint256 n; IOracle oracle;
+    error No();
+    modifier auth(address of_) { require(_may(of_), "no"); _; }
+    function _may(address of_) internal view returns (bool) { return msg.sender == of_ || isAuthorized[of_][msg.sender]; }
+    function _isOwner() internal view returns (bool) { return msg.sender == owner; }
+    function _named() internal view returns (bool ok) { ok = msg.sender == owner; }
+    function _steps() private view returns (bool) { address who = msg.sender; if (who == address(0)) return false; if (who == owner) return true; return isAuthorized[owner][who]; }
+    function _orOpen() internal view returns (bool) { if (openToAll) return true; return _isOwner(); }
+    function _andReady() internal view returns (bool) { if (paused) revert No(); bool mine = _isOwner(); return mine && !paused; }
+    function _oneOf() internal view returns (bool) { for (uint256 i; i < bosses.length; i++) { if (bosses[i] == msg.sender) return true; } return false; }
+    function _notBanned(address a) internal view returns (bool) { return !banned[a]; }
+    function _ranked(address a) internal view returns (bool) { return rank[a] > 2; }
+    function _ready() internal view returns (bool) { return !paused; }
+    function _loop(uint256 i) internal view returns (bool) { return i == 0 ? _isOwner() : _loop(i - 1); }
+    function _same() internal view returns (bool) { if (msg.sender == owner) { uint256 x = 1; x; } return true; }
+    function _tangled(uint256 i) internal view returns (bool) { if (_tangled(i + 1)) return _tangled(i); if (_tangled(i + 2)) return _tangled(i); if (_tangled(i + 3)) return true; return _tangled(i); }
+    function _allowed() internal view override returns (bool) { return _isOwner(); }
+    function asIs(address of_) external { require(msg.sender == of_ || isAuthorized[of_][msg.sender]); n = 1; }
+    function helped(address of_) external { require(_may(of_), "no"); n = 1; }
+    function turned(address of_) external { if (!_may(of_)) revert No(); n = 1; }
+    function modified(address of_) external auth(of_) { n = 1; }
+    function byOwner() external { require(_isOwner()); n = 1; }
+    function byName() external { require(_named()); n = 1; }
+    function bySteps() external { require(_steps()); n = 1; }
+    function byOpen() external { require(_orOpen()); n = 1; }
+    function byReady() external { require(_andReady()); n = 1; }
+    function byList() external { require(_oneOf()); n = 1; }
+    function byOverride() external { require(_allowed()); n = 1; }
+    function byLibrary() external { require(Who.isBoss(msg.sender, owner)); n = 1; }
+    function kept() external { bool may = _isOwner(); if (!may) revert No(); n = 1; }
+    function byRank() external { require(_ranked(msg.sender)); n = 1; }
+    function forAnyone() external { require(_notBanned(msg.sender)); n = 1; }
+    function whenReady() external { require(_ready()); n = 1; }
+    function endless() external { require(_loop(3)); n = 1; }
+    function sameForAll() external { require(_same()); n = 1; }
+    function tangled() external { require(_tangled(0)); n = 1; }
+    function priced() external { n = oracle.price(); }
+}
+"#;
+
+/// Helpers that answer yes or no are how many protocols say who may do something. The price oracle is a call like others.
+#[test]
+fn the_attack_surface_asks_helpers_whom_they_let_in() {
+    let (s, _, dir) = studio();
+    open(&s, &dir, "starter");
+    s.call("project.write", json!({ "path": "src/Pool.sol", "content": HELPERS })).unwrap();
+    let built = s.call("forge.build", json!({})).unwrap();
+    assert_eq!(built["ok"], true, "{built:#}");
+    let v = s.call("audit.surface", Value::Null).unwrap();
+    let pool = v.as_array().unwrap().iter().find(|c| c["name"] == "Pool").unwrap();
+    let f = |name: &str| {
+        let all = pool["entries"].as_array().unwrap().iter();
+        all.clone().find(|e| e["signature"].as_str().unwrap().starts_with(&format!("{name}("))).unwrap()
+    };
+    let how = |name: &str| {
+        let all: Vec<_> = f(name)["guards"].as_array().unwrap().iter().map(|g| g["how"].as_str().unwrap()).collect();
+        all.join(" ")
+    };
+    for (name, wanted) in [
+        ("asIs", "own"),
+        ("helped", "own"),
+        ("turned", "own"),
+        ("modified", "own"),
+        ("byOwner", "caller"),
+        ("byName", "caller"),
+        ("bySteps", "caller"),
+        ("byOpen", "partly"),
+        ("byReady", "caller"),
+        ("byList", "caller"),
+        ("byOverride", "caller"),
+        ("byLibrary", "caller"),
+        ("kept", "caller"),
+        ("byRank", "caller"),
+        ("forAnyone", ""),
+        ("whenReady", ""),
+        ("endless", ""),
+        ("sameForAll", ""),
+        ("tangled", ""),
+        ("priced", ""),
+    ] {
+        assert_eq!(how(name), wanted, "{name}: {:#}", f(name));
+    }
+    let guard = &f("turned")["guards"][0];
+    assert_eq!(
+        (&guard["text"], &guard["means"]),
+        (&json!("!_may(of_)"), &json!("msg.sender == of_ || isAuthorized[of_][msg.sender]"))
+    );
+    assert!(f("asIs")["guards"][0]["means"].is_null() && f("bySteps")["guards"][0]["means"].is_null());
+    let price = &f("priced")["calls"][0];
+    assert_eq!((&price["kind"], &price["to"], &price["name"]), (&json!("view"), &json!("oracle"), &json!("price")));
 }
 
 /// Patterns of OpenZeppelin's contracts that once were judged wrongly, reduced to their core. The

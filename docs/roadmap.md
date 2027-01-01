@@ -26,7 +26,27 @@ Everything works under the rules before and after the upgrade, and *Gas* shows w
 
 The source comes first, any panel can fill its workspace, and *Variables* works for calls that nobody has mined, too. The [changelog](../CHANGELOG.md) has the details.
 
-### 5. Help when stuck
+With these four, and five repairs in *Audit* and *Security* after a trial with a real protocol, 0.2.0 is complete.
+
+## Version 0.3.0: audits that last
+
+These two come first, because auditors miss them most: in what they write about their work, and in the same trial.
+
+### 5. Audits that survive the next commit
+
+- Notes and open questions on a line of code, and a mark on each function that you have read. They go along with the code, as decisions do.
+- After a change, the audit lists function by function what is the same, moved, changed, new or gone. It compares with the copy it kept, not with Git.
+- All proofs run at once against the code as it is now. The report says what the fixes did: each proof before and after, and changes to the storage layout and the interface.
+- *Mutation* can be limited to what has changed, and uses Solar, the fast compiler that comes with Foundry 1.11. In a trial with 199 changes it took 5 seconds instead of 20 and found the same. What no test noticed is checked once more with the compiler of the project.
+
+### 6. Who can change what
+
+- For each state variable: every function that writes it, under which condition, and what the value comes from.
+- On a fork or a node: who holds the roles now, and whether the code at an address is the code that was audited.
+
+## Version 0.4.0: help, and answers before you ask
+
+### 7. Help when stuck
 
 - An import that is not found: which folder is empty or which remapping leads nowhere, and the command that helps, for you to run.
 - A call to an address without code: that there is no contract at this address on this chain. Today it is only "EvmError: Revert".
@@ -35,27 +55,19 @@ The source comes first, any panel can fill its workspace, and *Variables* works 
 - Forms for a bug and for an idea on GitHub, which ask for the same.
 - *Settings* looks for a newer version when you press a button, and only then. The app still sends nothing by itself.
 
-## Version 0.3.0: answers before you ask, and audits that last
-
-### 6. Tests while you type
+### 8. Tests while you type
 
 - After a short pause in typing, the tests run on what is on screen, saved or not, in a copy of the project. The margin shows which ones fail. In a trial with 500 tests it took 0.35 seconds from a change to the result.
 - Only in projects you trust, never for tests that reach the network, other programs or files, and with a switch to turn it off.
 
-### 7. Audits that survive the next commit
+## Version 0.5.0: practice
 
-- Mark the code as reviewed. After a change, the audit lists function by function what is the same, moved, changed, new or gone. It compares with the copy it kept, not with Git.
-- All proofs run at once against the code as it is now. The report says what the fixes did: each proof before and after, and changes to the storage layout and the interface.
-- *Mutation* can be limited to what has changed, and uses Solar, the fast compiler that comes with Foundry 1.11. In a trial with 199 changes it took 5 seconds instead of 20 and found the same. What no test noticed is checked once more with the compiler of the project.
-
-## Version 0.4.0: practice
-
-### 8. Challenges without a net
+### 9. Challenges without a net
 
 - A whole project with several flaws. You hand in findings, each with a test that proves it, and learn how many you found, what you missed, and which findings prove nothing.
 - Contracts to write yourself: the tests are there, the contract is not.
 
-### 9. What people lose money to
+### 10. What people lose money to
 
 - *Experiments*: a request to sign as raw bytes, decoded, and simulated; the right address on the wrong chain; a look-alike address in your own history.
 - *Bitcoin*: what a PSBT still lacks, who signs next, and why a spend is refused.

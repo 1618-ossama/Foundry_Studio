@@ -484,6 +484,8 @@ Covered code is not necessarily checked code: a line can run without any asserti
 // forge-lint: disable-next-line(block-timestamp)
 ```
 
+**What a project silences is shown apart.** Settings such as `exclude_lints` and comments like the one above keep a scanner quiet, and in a project of somebody else you would take that for good news. So the app asks both scanners for everything as well. *Silenced by the project* lists what only comes then, and you decide on it as on any other finding. The audit names it, too.
+
 A linter knows patterns, so an empty list does not mean a contract is safe. Logic errors, economic attacks and missing access rules look like ordinary code to it.
 
 **One list with the audit.** Each finding says what was decided about it, and *Audit → Findings* shows the same findings:
@@ -502,7 +504,7 @@ Decisions are kept in the project's audit, so they are still there after the nex
 An audit of the open project, from scope to report. It is kept in `audit/audit.json`, as text. Whoever gets the project gets the audit, unless you leave that folder out.
 
 1. **Scope**: choose contracts, and see their size, coverage and how many functions are open to anyone.
-2. **Attack surface**: for every function that can be called, who may call it, what it writes, and whom it calls. It is read from the code, following modifiers, internal calls, overrides and libraries. *Caller checked* means that a condition lets only certain callers in. Whether it is the right condition is for you to judge. Of assembly, only calls and storage writes are seen.
+2. **Attack surface**: for every function that can be called, who may call it, what it writes, whom it calls, and on whose answers it relies, such as a price oracle's. It is read from the code, following modifiers, internal calls, overrides, libraries, and helpers that answer yes or no, such as `_isAuthorized(onBehalf)`. *Caller checked* means that a condition lets only certain callers in. Whether it is the right condition is for you to judge. Of assembly, only calls and storage writes are seen.
 3. **Checklist**: fourteen topics with questions, the findings of scanners and the functions worth reading for each. That nothing is listed does not mean that nothing is wrong.
 4. **Findings**: severity from impact and likelihood, and a **proof**: a Forge test that shows the flaw. An exploit test *passes* while the flaw exists; a test of a rule *fails*. After a fix, run it again, and read why it changed: it should be because the attack is stopped. *Add to audit* in *Security* and *Tests* starts a finding. For a property that a fuzzer broke, and for a failing fuzz or invariant test, it also writes the proof to `test/audit/`: a test that repeats the calls that failed. A file that is there already is never overwritten. *Write a new test* can start from the set-up of one of your test contracts. Below yours stands what scanners report about the scope and nobody has decided on; take each up, or say that it is not a flaw. A scan in *Security* counts here, too, Slither's included. What you have set aside or accepted comes up again when its function has changed, also if you noted it by hand.
 5. **Report**: Markdown or a single HTML page, with the SHA-256 hash of every file, so that it is clear which version was reviewed, with the code of each proof, the versions of the tools and the compiler's settings, and with what is still missing, such as findings of scanners that nobody has decided on. Remote URLs, known keys and your home folder are left out of the saved files.

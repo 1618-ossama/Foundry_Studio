@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { Badge, cx, type Tone } from '../components/ui'
-import { openFile } from '../store'
+import { endings } from '../lib/format'
+import { openFile, useStore } from '../store'
+import type { Contract } from '../types'
 import type { Severity, Status } from './audit-model'
 import { typing } from './audit-state'
 
@@ -16,8 +18,17 @@ export const StatusBadge = ({ of }: { of: Status }) => <Badge tone={STATUS[of].t
 /** Text of one line with `code` in it. */
 export const inline = (text: string): ReactNode => text.split(/`([^`]+)`/).map((t, i) => (i % 2 ? <code key={i} className="mono">{t}</code> : t))
 
-export const Place = ({ file, line }: { file: string; line: number }) =>
-  <button type="button" className="aud-link mono" onClick={() => openFile(file, line || 1)}>{file.split('/').pop()}{line ? `:${line}` : ''}</button>
+let named: { of?: Contract[]; short: Map<string, string> } = { short: new Map() }
+/** Names a file of the project by its name alone, or by as much of its path as tells it from others of that name. */
+export function useShort() {
+  const of = useStore((s) => s.contracts)
+  if (named.of !== of) named = { of, short: endings(of.map((c) => c.source)) }
+  return (file: string) => named.short.get(file) ?? file.split('/').pop()!
+}
+export const Place = ({ file, line }: { file: string; line: number }) => {
+  const short = useShort()
+  return <button type="button" className="aud-link mono" title={file} onClick={() => openFile(file, line || 1)}>{short(file)}{line ? `:${line}` : ''}</button>
+}
 
 /**
  * Keeps what is typed to itself until a pause or until the field is left, so that not every letter

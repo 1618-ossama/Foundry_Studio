@@ -67,13 +67,14 @@ function proofLine(i: Issue, sources: Record<string, string>): string {
 }
 
 /** What still keeps the report from being complete. `undecided` are things that scanners report, `changed` those set aside before their code changed. */
-export function gaps(a: Audit, { sources, places = {}, undecided = 0, changed = 0 }: { undecided?: number; changed?: number } & Partial<Pick<Context, 'sources' | 'places'>> = {}): string[] {
+export function gaps(a: Audit, { sources, places = {}, undecided = 0, changed = 0, silenced = 0 }: { undecided?: number; changed?: number; silenced?: number } & Partial<Pick<Context, 'sources' | 'places'>> = {}): string[] {
   const real = a.issues.filter((i) => i.status !== 'rejected')
   const todo = CHECKLIST.filter((c) => (a.checklist[c.id]?.answer ?? 'todo') === 'todo').length
   return [
     !a.scope.length && 'No contract is in scope.',
     undecided > 0 && `${undecided} thing${undecided === 1 ? ' that scanners report is' : 's that scanners report are'} not decided on. Under Findings, add ${undecided === 1 ? 'it' : 'them'} or say that ${undecided === 1 ? 'it is' : 'they are'} no flaw.`,
     changed > 0 && `${changed} thing${changed === 1 ? ' was' : 's were'} set aside before the code changed. Under Findings, look whether that still holds.`,
+    silenced > 0 && `The project keeps scanners from reporting ${silenced} risk${silenced === 1 ? '' : 's'} in scope, by its settings or by comments in the code. Security lists ${silenced === 1 ? 'it' : 'them'}.`,
     todo > 0 && `${todo} of ${CHECKLIST.length} checklist topics are not checked.`,
     ...real.filter((i) => !i.title.trim() || !i.description.trim()).map((i) => `${i.id} has no ${i.title.trim() ? 'description' : 'title'}.`),
     ...real.filter((i) => !i.proof && ['critical', 'high'].includes(severity(i)) && i.status !== 'fixed').map((i) => `${i.id} is ${WORD[severity(i)].toLowerCase()} and has no proof.`),
