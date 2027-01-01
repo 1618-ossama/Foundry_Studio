@@ -1,5 +1,5 @@
 // The six workspaces, each a dock with its own layout, and the panels in them.
-import { createDockview, type AddPanelOptions, type DockviewApi } from 'dockview-react'
+import { createDockview, type AddPanelOptions, type DockviewApi, type DockviewGroupPanel } from 'dockview-react'
 import { Component, lazy, memo, Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { create } from 'zustand'
@@ -8,7 +8,8 @@ import type { IconName } from './components/Icon'
 import { Button, cx, Empty, ErrorBox, focusAfterDialog } from './components/ui'
 import { get, HOME, lookAgain, set, useStore, type Workspace } from './store'
 
-type PanelDef = { title: string; load: () => Promise<{ default: ComponentType }> }
+/** `needs`: the least width it is of use in. Where it would get less beside another panel, or leave it less, a panel opens as a tab. */
+type PanelDef = { title: string; load: () => Promise<{ default: ComponentType }>; needs?: number }
 export const PANELS: Record<string, PanelDef> = {
   home: { title: 'Dashboard', load: () => import('./panels/Home') },
   explorer: { title: 'Explorer', load: () => import('./panels/Explorer') },
@@ -23,7 +24,8 @@ export const PANELS: Record<string, PanelDef> = {
   architecture: { title: 'Architecture', load: () => import('./panels/Architecture') },
   chain: { title: 'Blocks', load: () => import('./panels/Chain') },
   transaction: { title: 'Transaction', load: () => import('./panels/Transaction') },
-  debugger: { title: 'EVM debugger', load: () => import('./panels/Debugger') },
+  // 80 characters of a line.
+  debugger: { title: 'EVM debugger', load: () => import('./panels/Debugger'), needs: 700 },
   compare: { title: 'Compare', load: () => import('./panels/Compare') },
   notebook: { title: 'Notebook', load: () => import('./panels/Notebook') },
   storage: { title: 'Storage', load: () => import('./panels/Storage') },
@@ -132,6 +134,7 @@ const dockOf = (id: string) => ORDER.find((ws) => apis[ws]?.getPanel(id))
 
 /** Starts what is seen for the first time, and ends what was closed. A panel on its way to another dock is in neither, so this has to run after the move. */
 function settle() {
+  ORDER.forEach(fillers)
   const seen = apis[get().workspace].panels.filter((p) => p.api.isVisible).map((p) => p.id)
   if (seen.join() !== get().shown.join()) set({ shown: seen })
   useDocks.setState((s) => ({
@@ -147,11 +150,13 @@ const NARROW = 1100
 /**
  * Where a panel goes that is not in this workspace yet. In its own workspace it goes back to its usual neighbours, or to
  * its usual side. In another one it is a guest, and opens beside the panel you came from: in a group that has only guests,
- * if there is another one, else in half of the space, if both halves can still be used. If they cannot, it becomes a tab in
- * the largest group; in a narrow window, in the group where you are.
+ * if there is another one, else in half of the space, if both halves can still be used and have the width that is needed
+ * there. If not, it becomes a tab in the largest group; in a narrow window, in the group where you are.
  */
 function put(ws: Workspace, id: string, inactive = false) {
   const api = apis[ws]
+  // The sizes below are those beside each other.
+  api.exitMaximizedGroup()
   const add = (position?: AddPanelOptions['position'], size?: Pick<AddPanelOptions, 'initialWidth' | 'initialHeight'>, hidden = inactive) =>
     api.addPanel({ id, component: id, title: PANELS[id].title, position, inactive: hidden, ...size } as AddPanelOptions)
   const from = api.activeGroup ?? api.groups[0]
@@ -169,17 +174,20 @@ function put(ws: Workspace, id: string, inactive = false) {
     return add(middle ? { referencePanel: middle, direction: usual.at } : { direction: usual.at }, size)
   }
   if (innerWidth < NARROW) return add({ referenceGroup: from })
-  const guests = api.groups.find((g) => g !== from && !g.panels.some((p) => usualGroup(ws, p.id)))
+  const needed = (id: string) => PANELS[id].needs ?? 380, needs = needed(id)
+  const guests = api.groups.find((g) => g !== from && g.width >= needs && !g.panels.some((p) => usualGroup(ws, p.id)))
   if (guests) return add({ referenceGroup: guests })
   const { width, height } = from
   const wide = width >= height
-  if (wide ? width >= 760 && height >= 300 : height >= 600 && width >= 500) {
+  if (wide ? width >= 2 * Math.max(needs, ...from.panels.map((p) => needed(p.id))) && height >= 300 : height >= 600 && width >= Math.max(500, needs)) {
     // Only a panel that is moved takes its half from this one group. One that is added takes it from all in the row.
     const panel = add({ referenceGroup: from }, undefined, true)
     panel.api.moveTo({ group: from, position: wide ? 'right' : 'bottom', skipSetActive: inactive })
     return panel
   }
-  return add({ referenceGroup: api.groups.reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a)) })
+  // Where it is wide enough, if anywhere, and then where the most room is.
+  const fits = (g: DockviewGroupPanel) => Math.min(g.width / needs, 1)
+  return add({ referenceGroup: api.groups.reduce((a, b) => ((fits(b) - fits(a) || b.width * b.height - a.width * a.height) > 0 ? b : a)) })
 }
 function take(id: string) {
   const api = apis[dockOf(id)!]
@@ -209,6 +217,31 @@ function open(id: string) {
   enter(hosts[id])
 }
 
+// ---- one panel in all of the workspace ----
+
+const inGrid = (g: DockviewGroupPanel) => g.api.location.type === 'grid'
+/** What `fill` would do: nothing for a group that floats, or that has no other beside it. */
+export const filling = (ws = get().workspace, group = apis[ws]?.activeGroup) =>
+  (apis[ws]?.hasMaximizedGroup() ? 'back' : group && inGrid(group) && apis[ws].groups.filter(inGrid).length > 1 ? 'fill' : undefined)
+/** Gives one group all of the workspace, or the others their room back. Another panel that is opened or chosen does that, too. */
+export function fill(ws = get().workspace, group = apis[ws]?.activeGroup) {
+  const api = apis[ws], what = filling(ws, group)
+  if (what === 'back') api.exitMaximizedGroup()
+  else if (what) group?.api.maximize()
+  if (what && api.activePanel) enter(hosts[api.activePanel.id])
+}
+/** The button for it in the header of each group. Two presses on a tab do the same. */
+function fillers(ws: Workspace) {
+  for (const group of apis[ws].groups) {
+    const button = group.element.querySelector<HTMLButtonElement>('.dock-fill'), what = filling(ws, group)
+    if (!button) continue
+    button.hidden = !what || !inGrid(group)
+    button.title = `${what === 'back' ? 'Show the other panels again' : 'Fill the workspace'} (Ctrl+Shift+M)`
+    button.ariaLabel = what === 'back' ? 'Show the other panels again' : `Fill the workspace with ${group.activePanel?.title}`
+    button.ariaPressed = String(what === 'back')
+  }
+}
+
 // ---- the keyboard ----
 
 /** What takes the keyboard in a panel, the rail or the top bar. In other panels it is the panel itself, and Tab goes on from there. */
@@ -221,7 +254,8 @@ function enter(region: HTMLElement) {
 }
 /** Takes the keyboard round the panels on screen, the rail and the top bar. */
 export function nextRegion(step: 1 | -1) {
-  const regions = [...document.querySelectorAll<HTMLElement>('.dock.on .dv-groupview'), ...document.querySelectorAll<HTMLElement>('.rail, .topbar')]
+  const groups = [...document.querySelectorAll<HTMLElement>('.dock.on .dv-groupview')].filter((g) => g.offsetWidth && g.offsetHeight)
+  const regions = [...groups, ...document.querySelectorAll<HTMLElement>('.rail, .topbar')]
   const at = regions.findIndex((r) => r.contains(document.activeElement))
   enter(regions.at((at + step) % regions.length)!)
 }
@@ -239,7 +273,12 @@ function save(ws: Workspace) {
   changed.add(ws)
   clearTimeout(saving)
   saving = setTimeout(() => {
-    for (const w of changed) void call('store.set', { key: `layout-${w}`, value: { version: VERSION, layout: apis[w].toJSON(), known: Object.keys(PANELS), at: Date.now() } }).catch(() => {})
+    for (const w of changed) {
+      const layout: Saved['layout'] & { grid: { maximizedNode?: unknown } } = apis[w].toJSON()
+      // The app starts with all of them.
+      delete layout.grid.maximizedNode
+      void call('store.set', { key: `layout-${w}`, value: { version: VERSION, layout, known: Object.keys(PANELS), at: Date.now() } }).catch(() => {})
+    }
     changed.clear()
   }, 800)
 }
@@ -248,6 +287,17 @@ function makeDock(ws: Workspace, element: HTMLElement, saved?: Saved) {
   const api = apis[ws] = createDockview(element, {
     className: 'dockview-theme-dark studio-dock',
     createComponent: ({ name }) => ({ element: elsewhere(name) ? document.createElement('div') : hosts[name], init: () => {} }),
+    createRightHeaderActionComponent: (group) => {
+      const element = document.createElement('button')
+      element.type = 'button'
+      element.className = 'dock-fill'
+      element.onclick = () => fill(ws, group)
+      return { element, init: () => {}, dispose: () => {} }
+    },
+  })
+  element.addEventListener('dblclick', (e) => {
+    const on = e.target as HTMLElement
+    if (on.closest('.dv-tab') && !on.closest('.dv-default-tab-action')) fill(ws)
   })
   api.layout(element.clientWidth, element.clientHeight)
   try {

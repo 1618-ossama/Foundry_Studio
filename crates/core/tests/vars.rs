@@ -70,15 +70,29 @@ fn value(list: &Value, name: &str) -> String {
     found.map_or("-".into(), |v| v["value"].as_str().unwrap().into())
 }
 
+/// What a session has to say of recorded steps: where each is, and what is on top of its stack.
+fn listed(logs: &Value) -> String {
+    let word = |v: &Value| match v.as_str().unwrap().trim_start_matches("0x").trim_start_matches('0') {
+        "" => "0".to_string(),
+        digits => digits.to_string(),
+    };
+    let line =
+        |s: &Value| format!("{} {}\n", s["pc"], s["stack"].as_array().and_then(|l| l.last()).map(word).unwrap_or_default());
+    logs.as_array().unwrap().iter().map(line).collect()
+}
+
 /// The run of a test, with a session for it. Every step has to be the one recorded.
 fn debugged(s: &Arc<Studio>, id: u64, mut opts: Value) -> Vec<(u64, u64, u64)> {
     let d = s.call("forge.debug", opts.clone()).unwrap();
+    let steps = numbered(&d);
     opts["fuzzSeed"] = d["fuzzSeed"].clone();
     opts["id"] = json!(id);
+    // Each on its own here; the page joins those in a row.
+    opts["shown"] = json!(steps.iter().map(|(n, ..)| (n, n)).collect::<Vec<_>>());
     let started = s.call("vars.start", opts).unwrap();
     assert_eq!(started["compiled"], d["compiled"]);
-    let steps = numbered(&d);
     assert!(started["last"].as_u64().unwrap() >= steps.last().unwrap().0);
+    assert_eq!(started["steps"], listed(&d["trace"]["structLogs"]));
     for (n, pc, gas) in &steps {
         let a = at(s, id, *n, json!([]));
         assert_eq!((&a["at"]["pc"], &a["at"]["gas"]), (&json!(pc), &json!(gas)), "step {n}: {a}");
@@ -157,9 +171,10 @@ fn variables_of_a_transaction_leave_the_project_alone() {
     let hash = send(json!({ "from": from, "to": lab, "data": data }));
 
     let before = files(&root);
-    s.call("vars.start", json!({ "id": 1, "hash": hash })).unwrap();
     let trace = rpc("debug_traceTransaction", json!([hash, {}]));
     let steps = trace["structLogs"].as_array().unwrap();
+    let started = s.call("vars.start", json!({ "id": 1, "hash": hash, "shown": [[0, steps.len() - 1]] })).unwrap();
+    assert_eq!(started["steps"], listed(&trace["structLogs"]));
     let mut sums = vec![];
     for (n, step) in steps.iter().enumerate() {
         let a = at(&s, 1, n as u64, json!([]));
@@ -183,6 +198,84 @@ fn variables_of_a_transaction_leave_the_project_alone() {
     assert!(missing.contains("did not open this run"), "{missing}");
     s.call("anvil.stop", Value::Null).unwrap();
     assert_eq!(s.call("vars.start", json!({ "id": 4, "hash": hash })).unwrap_err().kind(), "no_node");
+}
+
+const TOLD: &str = r#"// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+contract Told {
+    uint256 public total;
+    constructor(uint256 first) payable { total = first; }
+    function next() external payable returns (uint256 sum) {
+        uint256 price = tx.gasprice;
+        uint256 fee = block.basefee;
+        uint256 rich = address(this).balance;
+        uint256 number = block.number;
+        sum = total + 1;
+        total = sum;
+    }
+}
+contract Other { uint256 total; function next() external { total += 100; } }
+"#;
+
+/// A call that is not mined: on the last block, where some accounts have other things than they have, and a deployment.
+#[test]
+fn variables_of_a_call_are_those_of_what_the_node_ran() {
+    let (s, dir) = world();
+    let root = dir.path().join("p");
+    std::fs::write(root.join("src/Told.sol"), TOLD).unwrap();
+    s.call("forge.build", json!({})).unwrap();
+    s.call("anvil.start", json!({})).unwrap();
+    let rpc = |method: &str, params: Value| s.call("rpc.call", json!({ "method": method, "params": params })).unwrap();
+    let from = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+    let artifact = |name: &str| {
+        serde_json::from_slice::<Value>(&std::fs::read(root.join(format!("out/Told.sol/{name}.json"))).unwrap()).unwrap()
+    };
+    let init = format!("{}{:064x}", artifact("Told")["bytecode"]["object"].as_str().unwrap(), 5);
+    let hash = rpc("eth_sendTransaction", json!([{ "from": from, "data": init }]));
+    let end = Instant::now() + Duration::from_secs(10);
+    while rpc("eth_getTransactionReceipt", json!([hash])).is_null() {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let told = rpc("eth_getTransactionReceipt", json!([hash]))["contractAddress"].clone();
+    rpc("anvil_mine", json!(["0x3"]));
+    let (data, block, before) = ("0x4c8fe526", 4, files(&root));
+    assert_eq!(artifact("Told")["methodIdentifiers"]["next()"], data[2..]);
+
+    // Every step is the one that the node ran. What is told is the total at the end.
+    let run = |id: u64, tx: Value, overrides: Value, call: Value| {
+        let trace = rpc("debug_traceCall", json!([tx, "latest", { "stateOverrides": overrides }]));
+        assert_eq!(trace["failed"], false);
+        let last = trace["structLogs"].as_array().unwrap().len() - 1;
+        let started = s.call("vars.start", json!({ "id": id, "call": call, "shown": [[0, last]] })).unwrap();
+        assert_eq!((&started["last"], &started["steps"]), (&json!(last), &json!(listed(&trace["structLogs"]))), "{call}");
+        value(&at(&s, id, last as u64, json!([]))["seen"]["state"], "total")
+    };
+    let call = json!({ "from": from, "to": told, "data": data, "block": block, "value": "0" });
+    let tx = json!({ "from": from, "to": told, "data": data });
+    assert_eq!(run(1, tx.clone(), json!({}), call.clone()), "6");
+
+    // As it is put in the place of a transaction: with its fees, and with what came after it undone.
+    let with = |base: &Value, more: Value| {
+        let mut all = base.clone();
+        all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        all
+    };
+    let (slot, was) = (format!("0x{:064x}", 0), format!("0x{:064x}", 41));
+    let fees = json!({ "gas": "0x1c9c380", "maxFeePerGas": "0x77359400", "maxPriorityFeePerGas": "0x3b9aca00", "value": "0x9" });
+    let other = json!({ "address": told, "balance": "100", "nonce": "1", "storage": [[slot, was]] });
+    let there = json!({ "gas": "30000000", "fees": ["2000000000", "1000000000"], "value": "9", "accounts": [other] });
+    let overrides = json!({ told.as_str().unwrap(): { "balance": "0x64", "stateDiff": { &slot: &was } } });
+    assert_eq!(run(2, with(&tx, fees), overrides, with(&call, there)), "42");
+
+    let code = artifact("Other")["deployedBytecode"]["object"].clone();
+    let replaced = with(&call, json!({ "accounts": [{ "address": told, "code": code }] }));
+    assert_eq!(run(3, tx, json!({ told.as_str().unwrap(): { "code": code } }), replaced), "105");
+
+    let deploy = json!({ "from": from, "data": init });
+    assert_eq!(run(4, deploy.clone(), json!({}), with(&deploy, json!({ "block": block, "value": "0" }))), "5");
+    assert_eq!(files(&root), before, "cast builds elsewhere");
+    assert!(s.call("vars.start", json!({ "id": 5, "call": with(&call, json!({ "from": "--help" })) })).is_err());
 }
 
 fn files(root: &Path) -> Vec<(String, u64)> {

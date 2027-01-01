@@ -59,6 +59,8 @@ export default function Debugger() {
   current.current = run
 
   useEffect(() => {
+    // What was closed is not shown again while the next is loading.
+    if (!target) setRun(undefined)
     // Without a node there is nothing to run on; stopping it must not start another.
     if (!target || !where) return
     let live = true
@@ -306,10 +308,15 @@ function Session({ run, error, loading, baseline, onRerun }: { run: Run; error?:
   useEffect(() => { if (!typing(document.activeElement) && box.current) focusAfterDialog(box.current) }, [])
 
   const now = summary(run)
+  const others = (
+    <>
+      {run.target.kind !== 'code' && <Button small kind="ghost" onClick={playground}>Playground</Button>}
+      <Button small kind="ghost" onClick={debugLatest}>Latest transaction</Button>
+    </>
+  )
   const head = (
     <div className="dbg-summary">
-      {run.trace.failed ? <Badge tone="critical">Reverted</Badge> : <Badge tone="good">Succeeded</Badge>}
-      {run.reason && <span className="bad">{run.reason}</span>}
+      <span className="dbg-outcome">{run.trace.failed ? <Badge tone="critical">Reverted</Badge> : <Badge tone="good">Succeeded</Badge>}{run.reason && <span className="bad"> {run.reason}</span>}</span>
       {run.doubt && <span title={run.doubt}><Badge tone="warning">This node cannot repeat the original exactly</Badge></span>}
       <span>{run.target.kind === 'tx' ? <button type="button" className="dbg-link" onClick={() => openTx((run.target as { hash: `0x${string}` }).hash)} title="Open transaction">Transaction {run.target.hash.slice(0, 10)}…</button> : run.target.kind === 'code' ? 'Bytecode playground' : run.test ? <button type="button" className="dbg-link" onClick={() => openPanel('tests')} title="Back to the test results">{run.test.name}</button> : 'Simulated call'}</span>
       {run.target.kind === 'test' && !!run.target.opts.plain && <span title="Gas and opcodes are not those of your settings"><Badge tone="warning">Without the optimizer</Badge></span>}
@@ -320,8 +327,7 @@ function Session({ run, error, loading, baseline, onRerun }: { run: Run; error?:
       {!run.trace.failed && run.trace.returnValue !== '0x' && run.to && <span className="muted ellipsis dbg-return" title={run.trace.returnValue}>returns {run.trace.returnValue.length <= 66 ? word(BigInt(run.trace.returnValue)) : `${(run.trace.returnValue.length - 2) / 2} bytes`}</span>}
       <span className="spacer" />
       <Button small kind="ghost" title="Put this run side by side with another" onClick={() => addToCompare(run)}>Compare</Button>
-      {run.target.kind !== 'code' && <Button small kind="ghost" onClick={playground}>Playground</Button>}
-      <Button small kind="ghost" onClick={debugLatest}>Latest transaction</Button>
+      {!run.test && <span className="dbg-others">{others}</span>}
     </div>
   )
   const delta = baseline && (
@@ -366,6 +372,15 @@ function Session({ run, error, loading, baseline, onRerun }: { run: Run; error?:
       </div>
     )
 
+  // By line, the source comes first, and opcodes and stack are one tab away. The opcode itself matters where it fails.
+  const byOpcode = !wanted || !!run.steps[i].error
+  const code = <div key="code" className="dbg-src"><Source run={run} i={seen} stale={seen !== i} names={names} texts={source?.texts} marks={marks} /></div>
+  const state = (
+    <div key="state" className="dbg-state">
+      {!wanted && <StackView run={run} i={i} />}
+      <StateView run={run} i={i} valued={valued} names={names} texts={source?.texts} seek={(n) => seek(lineIn(n))} stack={wanted} />
+    </div>
+  )
   return (
     <div ref={box} className="dbg fill" tabIndex={0} onKeyDown={onKey} aria-label={wanted ? 'EVM debugger. Arrow keys go from line to line.' : 'EVM debugger. Arrow keys step, space plays.'}>
       {head}
@@ -392,21 +407,15 @@ function Session({ run, error, loading, baseline, onRerun }: { run: Run; error?:
           <span className="mono nowrap">{int(i + 1)} / {int(run.steps.length)}</span>
         </div>
       </Toolbar>
-      <div className="dbg-explain" aria-live={playing ? 'off' : 'polite'}>{explain(run.steps, i, names.name)}</div>
+      <div className={cx('dbg-explain', !byOpcode && 'visually-hidden')} aria-live={playing ? 'off' : 'polite'}>{byOpcode ? explain(run.steps, i, names.name) : marks?.at && `Line ${marks.at.line}: ${marks.at.text}`}</div>
       {banner}
       <div className="grow dbg-scroll">
         {delta}
-        <div className={cx('dbg-main', wanted && 'by-line')}>
-          <Ops run={run} i={i} seek={seek} />
-          <div className="dbg-state">
-            <StackView run={run} i={i} />
-            <StateView run={run} i={i} valued={valued} names={names} seek={(n) => seek(lineIn(n))} />
-          </div>
-          <div className="dbg-src"><Source run={run} i={seen} stale={seen !== i} names={names} texts={source?.texts} marks={marks} /></div>
-        </div>
+        <div className={cx('dbg-main', wanted && 'by-line')}>{wanted ? [code, state] : [<Ops key="ops" run={run} i={i} seek={seek} />, state, code]}</div>
         <div className="dbg-below">
           <GasView run={run} i={i} seek={seek} />
           {form}
+          <section className={cx('section dbg-others-below', run.test && 'always')}><header><h3>Something else to debug</h3></header><div className="row">{others}</div></section>
         </div>
       </div>
     </div>

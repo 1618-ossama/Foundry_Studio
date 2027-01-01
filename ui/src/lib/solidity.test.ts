@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mustReach, outline, places } from './solidity'
+import { declared, mustReach, outline, places } from './solidity'
 
 const VAULT = `// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
@@ -65,6 +65,36 @@ describe('the outline of a file', () => {
     // It can end before, or there is nothing but failure at its end.
     for (const body of ['if (x) return;\n b();\n', 'assembly { return(0, 32) }\n b();\n', 'if (x) { n = 1; }\n revert Zero();\n', 'a();\n require( false, "no");\n']) expect(last(`\n ${body}`)).toBeUndefined()
     expect(mustReach('interface I { function f() external; }', outline('interface I { function f() external; }')[0].blocks[0])).toBeUndefined()
+  })
+})
+
+describe('what a contract declares', () => {
+  it('has its bases and its own state, whatever else is in it', () => {
+    const text = `import {Base as Mine, Other} from "./Base.sol";
+      contract A is Mine, lib.Owned(msg.sender), Other ( 1 , f(2, 3) ) {
+        using Lib for uint256; type Price is uint128; error Bad(uint256 a); event Did(address indexed who, uint256 what);
+        struct Point { uint256 x; mapping(uint => bool) seen; } enum Kind { One, Two }
+        uint256 public total = 1 + 2; /* uint256 commented; */ Point internal p = Point({x: 1}); string constant NAME = "a; uint256 quoted;";
+        mapping(address owner => mapping(uint256 => Kind)) public   byOwner;
+        function(uint256) external returns (bool) internal hook; uint256[2][] list; A immutable self; bytes32 private transient lock;
+        constructor() { uint256 local = 1; total = local; }
+        modifier only { _; }
+        function f(uint256 x) public returns (uint256 y) { uint256 z; y = x + z; }
+        function g() external virtual;
+        address last;
+      }
+      interface I { function h() external; } library L { uint256 constant ONE = 1; }
+      abstract contract B layout at 0x10 is A { uint256 mine; }
+      contract C is A layout at 0x20 {}`
+    expect(declared(text)).toEqual([
+      { name: 'A', bases: ['Base', 'Owned', 'Other'], state: ['total', 'p', 'NAME', 'byOwner', 'hook', 'list', 'self', 'lock', 'last'] },
+      { name: 'B', bases: ['A'], state: ['mine'] },
+      { name: 'C', bases: ['A'], state: [] },
+    ])
+  })
+  it('copes with what is being typed', () => {
+    for (const text of ['contract A is', 'contract A is B {', 'contract A { uint256', 'contract A { uint256 a', 'contract A { uint256 a; struct {', 'contract A { = ; } }', '{{{']) expect(() => declared(text), text).not.toThrow()
+    expect(declared('contract A { uint256 a; function f() public { uint b;')).toEqual([{ name: 'A', bases: [], state: ['a'] }])
   })
 })
 

@@ -1,4 +1,5 @@
-// A panel opens where you are: beside what you came from, as it was, with the keyboard in it. And how that is saved.
+// A panel opens where you are: beside what you came from if there is room, as it was, with the keyboard in it. One can
+// have the whole workspace for a while. And how all that is saved.
 import { cpSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, flat, step, until, withStudio } from './harness.mjs'
@@ -38,6 +39,16 @@ function tools({ page, inPage, rpc }) {
   }
 }
 
+/** How many characters of a line the debugger's source has room for. */
+const columns = (d) => d.locator('.dbg-src .code').evaluate((code) => {
+  const text = code.querySelector('.code-text'), probe = document.createElement('span')
+  probe.textContent = 'x'.repeat(100)
+  text.append(probe)
+  const wide = probe.getBoundingClientRect().width / 100, before = text.getBoundingClientRect().left - code.getBoundingClientRect().left + code.scrollLeft
+  probe.remove()
+  return Math.floor((code.clientWidth - before) / wide)
+})
+
 /** From a failing test to its code, without leaving the test. */
 async function path(studio) {
   const { page, rpc, open, project, shot, inPage } = studio
@@ -54,6 +65,7 @@ async function path(studio) {
   const [left, right] = [await box('tests'), await box('debugger')]
   assert.ok(left.x + left.width <= right.x + 1 && Math.abs(left.width - right.width) < 5, `side by side: ${JSON.stringify([left, right])}`)
   await until(async () => (await focus()) === 'debugger', 'the keyboard in the debugger')
+  assert.ok((await columns(d)) >= 80, `${await columns(d)} characters beside the tests`)
   const line = () => d.locator('.dbg-source-head .ellipsis').innerText()
   await until(async () => /Broken\.t\.sol:11$/.test(await line()), 'the line that failed')
 
@@ -103,6 +115,167 @@ async function path(studio) {
   assert.equal(await at(), 'observe')
   assert.deepEqual(await groups(), ['Blocks', 'Compare, Bytecode, Notebook, Transaction'])
   step('without room beside it, a panel goes where the most room is')
+}
+
+/** The debugger has room for a line of code wherever it opens, and any panel can have the workspace to itself. */
+async function room(studio) {
+  const { page, inPage, project, rpc, shot } = studio
+  const { box, focus, go, groups, here, panel, shell } = tools(studio)
+  await project('starter')
+  await rpc('project.write', { path: 'test/Broken.t.sol', content: FAILING })
+  await inPage(() => window.studio.openFile('test/Broken.t.sol', 11))
+  const e = panel('editor'), d = panel('debugger')
+  await e.locator('.view-line', { hasText: 'assertEq' }).click()
+  await page.keyboard.press('Control+Shift+Enter')
+  await until(async () => (await d.locator('.code-line.active').count()) && (await focus()) === 'debugger', 'the debugger', 60_000)
+  // Beside the editor it would show 41.
+  assert.equal((await groups())[1], 'Dashboard, Editor, Architecture, EVM debugger')
+  // Nor is it halved by what is opened from there.
+  await here('compare')
+  assert.equal((await groups())[1], 'Dashboard, Editor, Architecture, EVM debugger, Compare')
+  await here('debugger')
+  const few = await columns(d)
+  assert.ok(few >= 80, `${few} characters in Develop`)
+
+  // By line, opcodes step back and the stack is a tab. It is beside them in the other view, where another tab shows then.
+  const tabs = () => d.locator('.dbg-state [role=tab]').allInnerTexts()
+  assert.equal(await d.locator('.dbg-ops').count(), 0)
+  await d.getByRole('tab', { name: 'Stack', exact: true }).click()
+  await d.locator('.dbg-item').first().waitFor()
+  assert.equal(await d.locator('.dbg-explain').evaluate((x) => x.offsetHeight), 1, 'the sentence about the opcode is only read aloud')
+  assert.match(await d.locator('.dbg-explain').textContent(), /^Line 11: assertEq\(address\(vault\)\.balance, 3 ether\);$/)
+  await d.getByRole('tab', { name: 'Opcodes', exact: true }).click()
+  await d.locator('.dbg-ops').waitFor()
+  assert.ok(!(await tabs()).includes('Stack') && (await d.locator('.dbg-item').count()) > 0)
+  assert.equal(await d.locator('.dbg-state [role=tab][aria-selected=true]').filter({ hasText: 'Variables' }).count(), 1)
+  assert.match(await d.locator('.dbg-explain').innerText(), /^(JUMP|CALL|STATICCALL|REVERT)/)
+  await d.getByRole('tab', { name: 'Lines', exact: true }).click()
+  assert.ok((await tabs()).includes('Stack'))
+  await d.locator('.dbg').focus()
+  step('the debugger shows 80 characters beside tests and in Develop, with opcodes and stack one tab away')
+
+  const onScreen = () => inPage(() => [...document.querySelectorAll('.dock.on .dv-groupview')].filter((g) => g.offsetWidth && g.offsetHeight && getComputedStyle(g).visibility === 'visible').map((g) => `${g.querySelector('.dv-active-tab').innerText.trim()} ${g.offsetWidth}x${g.offsetHeight}`).join(', '))
+  const kept = () => rpc('store.get', { key: 'layout-develop' })
+  const beside = await onScreen()
+  assert.equal(beside.split(', ').length, 4)
+  // What is behind it has no size, and Tab does not get there.
+  const behind = () => inPage(() => [...document.querySelectorAll('.dock.on .dv-groupview')].filter((g) => !g.offsetWidth || !g.offsetHeight).every((g) => getComputedStyle(g).visibility === 'hidden'))
+  const alone = async (title, what) => until(async () => new RegExp(`^${title} 1412x\\d+$`).test(await onScreen()) && (await behind()), `${title} alone ${what}`)
+  const back = async (what) => { await until(async () => (await onScreen()) === beside, `all as they were ${what}`).catch(() => {}); assert.equal(await onScreen(), beside, what) }
+
+  // By key, where the keyboard stays and goes round without what is behind.
+  const line = () => d.locator('.code-line.active .code-no').innerText()
+  await page.keyboard.press('Control+Shift+M')
+  await alone('EVM debugger', 'by key')
+  const many = await columns(d)
+  assert.ok(many >= 120, `${many} characters of ${1412} pixels`)
+  assert.equal(await focus(), 'debugger')
+  // The first goes to where the line begins that failed.
+  await page.keyboard.press('Control+F10')
+  await page.keyboard.press('Control+F10')
+  await until(async () => (await line()) === '10', 'the keys of the debugger')
+  const round = []
+  for (let i = 0; i < 3; i++) { await page.keyboard.press('F6'); round.push(await focus()) }
+  assert.deepEqual(round, ['rail', 'topbar', 'debugger'])
+  await shot('docks-filled')
+  // It is saved as if all were there, and once.
+  await page.waitForTimeout(1200)
+  const saved = await kept()
+  assert.ok(saved.layout.panels.debugger && !saved.layout.grid.maximizedNode, 'the layout')
+  await page.waitForTimeout(1900)
+  assert.equal((await kept()).at, saved.at, 'nothing has changed since')
+  await alone('EVM debugger', 'after it was saved')
+  await page.keyboard.press('Control+Shift+M')
+  await back('by key')
+  step('a panel fills its workspace by key, and the others come back as they were')
+
+  // By the button of its group, whose panel has the keyboard then, by two presses on a tab, and by command.
+  const button = (name) => page.locator('.dock.on').getByRole('button', { name, exact: true })
+  await button('Fill the workspace with Explorer').click()
+  await alone('Explorer', 'by button')
+  assert.equal(await focus(), 'explorer')
+  assert.equal(await button('Show the other panels again').getAttribute('aria-pressed'), 'true')
+  await button('Show the other panels again').click()
+  await back('by button')
+  const tab = (title) => page.locator('.dock.on .dv-tab', { hasText: title })
+  await tab('EVM debugger').dblclick()
+  await alone('EVM debugger', 'by its tab')
+  await tab('EVM debugger').dblclick()
+  await back('by its tab')
+  const command = async (text) => { await page.keyboard.press('Control+k'); await page.getByPlaceholder('Type a command or panel name').fill(text); await page.keyboard.press('Enter') }
+  await command('fill the workspace')
+  await alone('EVM debugger', 'by command')
+  await command('show the other')
+  await back('by command')
+  // A shell sees nothing of the key, and keeps its lines while it has no room.
+  await here('terminal')
+  await until(async () => (await shell.text()).trim(), 'a prompt')
+  await page.keyboard.type('echo "one $((40+2)) line that is wider than what a hidden shell would have"\n')
+  await until(async () => (await shell.text()).includes('one 42 line'), 'its answer')
+  await page.keyboard.press('Control+Shift+M')
+  await alone('Terminal', 'by key')
+  await page.keyboard.press('Control+Shift+M')
+  await here('debugger')
+  // Its own new size makes a shell write its prompt again. To be hidden does not.
+  await page.waitForTimeout(500)
+  const said = await shell.text()
+  await page.keyboard.press('Control+Shift+M')
+  await alone('EVM debugger', 'again')
+  await page.waitForTimeout(500)
+  await page.keyboard.press('Control+Shift+M')
+  await page.waitForTimeout(500)
+  assert.equal(await shell.text(), said)
+  step('the same by button, tab and command, and from a shell')
+
+  // Whatever is opened or chosen behind it ends it, and so does a reset. What is a tab of the same group does not.
+  await page.keyboard.press('Control+Shift+M')
+  await here('editor')
+  await alone('Editor', 'as a tab of the same group')
+  await here('problems')
+  assert.equal((await onScreen()).split(', ').length, 4)
+  // What is hidden meanwhile stays at its place, such as a page read halfway.
+  const docs = await here('docs'), read = docs.locator('.docs-body')
+  await docs.getByRole('checkbox').uncheck()
+  await docs.getByRole('combobox').selectOption('opcode-reference')
+  await read.evaluate((el) => el.scrollTo(0, 700))
+  await here('debugger')
+  await page.keyboard.press('Control+Shift+M')
+  await alone('EVM debugger', 'over a page')
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Control+Shift+M')
+  await until(async () => (await read.evaluate((el) => el.scrollTop)) === 700, 'the page where it was')
+  await page.keyboard.press('Control+Shift+M')
+  await command('reset develop')
+  await until(async () => (await groups()).join(' | ') === 'Explorer | Dashboard, Editor, Architecture | Problems & output, Terminal, Chisel REPL | Contracts, Cast, Docs' && (await onScreen()).split(', ').length === 4, 'all of them after a reset')
+  // The app ends while a panel that has just come from elsewhere fills the workspace.
+  await go('Observe')
+  await here('debugger')
+  await page.waitForTimeout(1200)
+  await go('Develop')
+  await here('debugger')
+  await page.keyboard.press('Control+Shift+M')
+  await alone('EVM debugger', 'before the app ends')
+  await page.waitForTimeout(1200)
+  await page.reload()
+  await page.waitForSelector('.dock .panel')
+  await go('Develop')
+  await until(async () => (await onScreen()).split(', ').length === 4, 'all of them after a restart')
+  assert.match((await groups()).join(), /EVM debugger/, 'where it was')
+
+  // A guest finds its place as if all were there. One group has nothing to fill.
+  await go('Test')
+  assert.equal(await button(/^(Fill|Show the other)/).count(), 0)
+  await page.keyboard.press('Control+Shift+M')
+  await here('tests')
+  await here('storage')
+  await panel('tests').click({ position: { x: 5, y: 5 } })
+  await page.keyboard.press('Control+Shift+M')
+  await alone('Tests', 'before a guest comes')
+  await here('problems')
+  assert.deepEqual(await groups(), ['Tests, Gas, Coverage, Security, Audit', 'Storage, Problems & output'])
+  const [left, right] = [await box('tests'), await box('problems')]
+  assert.ok(Math.abs(left.width - right.width) < 5 && right.width > 600, JSON.stringify([left, right]))
+  step('opening a panel behind it, or the app, brings the others back')
 }
 
 /** Nothing that runs or was typed is lost when a panel moves. */
@@ -179,7 +352,7 @@ async function moves(studio) {
   await reset('learn')
   await until(async () => (await tools(studio).groups()).join() === 'Experiments, Challenges, Consensus model', 'only its own panels in Learn')
   await go('Develop')
-  assert.equal((await tools(studio).groups()).join(' | '), 'Explorer | Dashboard, Architecture, Editor | EVM debugger | Problems & output, Chisel REPL, Terminal | Contracts, Cast, Docs')
+  assert.equal((await tools(studio).groups()).join(' | '), 'Explorer | Dashboard, Architecture, EVM debugger, Editor | Problems & output, Chisel REPL, Terminal | Contracts, Cast, Docs')
   await go('Learn')
   await here('terminal')
   await reset('develop')
@@ -359,4 +532,4 @@ async function keyboard(studio) {
 }
 
 await Promise.all([withStudio(path), withStudio(moves)])
-await Promise.all([withStudio(layouts), withStudio(keyboard)])
+await Promise.all([withStudio(layouts), withStudio(keyboard), withStudio(room)])

@@ -88,6 +88,40 @@ export function outline(text: string): Block[] {
   return read(0, src.length)
 }
 
+/** The pieces of `s` between commas that are in no bracket. */
+function pieces(s: string) {
+  const out = ['']
+  let depth = 0
+  for (const c of s) {
+    if ('([{'.includes(c)) depth++
+    if (')]}'.includes(c)) depth--
+    if (c === ',' && !depth) out.push('')
+    else out[out.length - 1] += c
+  }
+  return out
+}
+
+/** A contract, the contracts it says it inherits from, and the state variables it declares itself. */
+export interface Declared { name: string; bases: string[]; state: string[] }
+export function declared(text: string): Declared[] {
+  const src = blank(text)
+  // `import {Base as Mine}`: what the file calls Mine is Base elsewhere.
+  const real = new Map([...src.matchAll(/([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)/g)].map((m) => [m[2], m[1]]))
+  return outline(text).filter((c) => c.kind === 'contract' && c.body !== undefined).map((c) => {
+    const bases = pieces(/\bis\b([\s\S]*?)(?:\blayout\b|$)/.exec(c.head)?.[1] ?? '').flatMap((b) => /^\s*[\w$.]+/.exec(b)?.[0].trim().split('.').pop() ?? [])
+    let rest = '', at = c.body! + 1
+    for (const b of c.blocks) { rest += `${src.slice(at, b.start)};`; at = b.end }
+    rest += src.slice(at, c.end - 1)
+    while (/\{[^{}]*\}/.test(rest)) rest = rest.replace(/\{[^{}]*\}/g, ';')
+    const state = rest.split(';').flatMap((s) => {
+      // The name is the last word before a value, if there is one. `=>` is part of a type.
+      const left = /^(?:[^=]|=>)*/.exec(s)![0].trim()
+      return /^(using|event|error|struct|enum|type)\b/.test(left) ? [] : /[\s\])]([A-Za-z_$][\w$]*)$/.exec(left)?.[1] ?? []
+    })
+    return { name: c.name, bases: bases.map((b) => real.get(b) ?? b), state }
+  })
+}
+
 /**
  * The line of a function's last statement, if every call that succeeds gets to it: not if the function can also end
  * before it, or only fail there. What is inside an `if` or a loop belongs to that.

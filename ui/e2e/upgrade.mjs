@@ -33,6 +33,7 @@ async function chain({ page, app, inPage, open, shot }) {
   const end = async () => { await d.locator('.dbg').first().press('End'); return explained() }
   const opcodes = async () => { const t = d.getByRole('tab', { name: 'Opcodes', exact: true }); if (await t.count()) await t.click() }
   await show({ kind: 'tx', hash: token.hash }, 'the deployment')
+  await opcodes()
   const code = token.size * 1530 + 6 * Math.ceil(token.size / 32)
   await until(async () => (await end()).includes(`Storing them as the code of the new contract costs ${code.toLocaleString('en-US')} gas, of which ${(token.size * 1530).toLocaleString('en-US')} for new state`), 'the price of the code')
   const rest = async () => (await flat(d.locator('.dbg-gas'))).match(/([\d,]+) after this step.*?([\d,]+) gas were paid before the first step(.*?)that makes the ([\d,]+) gas/s)

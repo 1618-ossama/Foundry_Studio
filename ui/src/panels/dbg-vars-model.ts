@@ -1,6 +1,8 @@
 // What Foundry's own debugger says about variables, and which questions to put to it.
+import type { StateAccount } from '../lib/chain'
+import type { Step } from '../lib/evm'
 import type { StorageLayout } from '../types'
-import type { Preimage } from './dbg-trace'
+import { CALLS, type Preimage } from './dbg-trace'
 
 export interface Variable { name: string; type: string; value: string; /** Such as `stack+3` or `slot 0x0`. */ place: string | null }
 export interface Compiled { optimizer: boolean; viaIr: boolean }
@@ -15,6 +17,43 @@ export interface Answer {
 export function numbers(steps: { gap?: number }[], first = 0): number[] {
   let at = first
   return steps.map((s) => (at += s.gap ?? 0, at++))
+}
+
+/**
+ * The first of these steps at which another run is not the same: it is elsewhere, or has another word on top of its
+ * stack. -1 if there is none. `theirs` has a line for each step with its pc and that word.
+ */
+export function parting(steps: Pick<Step, 'pc' | 'op' | 'stack'>[], theirs: string): number {
+  const lines = theirs.split('\n')
+  return steps.findIndex((s, k) => {
+    const [pc, top = ''] = (lines[k] ?? '').split(' ')
+    if (pc !== String(s.pc)) return true
+    // What a call may use of the gas that is left. A node can set other limits than Foundry, and no variable has it.
+    if (steps[k - 1]?.op === 'GAS' && CALLS.test(s.op)) return false
+    return top !== (s.stack.length ? BigInt(s.stack[s.stack.length - 1]).toString(16) : '')
+  })
+}
+
+/** What an account had, in decimal numbers. */
+export interface Account { address: string; balance?: string; nonce?: string; code?: string; storage: [string, string][] }
+const ZERO = `0x${'0'.repeat(64)}`
+/** The accounts as they were before some transactions, from what each of them has changed. */
+export function undo(changes: { pre: Record<string, StateAccount>; post: Record<string, StateAccount> }[]): Account[] {
+  const back = new Map<string, { account: Account; slots: Map<string, string> }>()
+  // The first of them has the last word.
+  for (const { pre, post } of [...changes].reverse()) {
+    for (const address of new Set([...Object.keys(pre), ...Object.keys(post)])) {
+      const key = address.toLowerCase(), was = pre[address] ?? {}, is = post[address] ?? {}
+      if (!back.has(key)) back.set(key, { account: { address, storage: [] }, slots: new Map() })
+      const { account, slots } = back.get(key)!
+      // What is not said of before, but of after, was zero.
+      if (was.balance ?? is.balance) account.balance = BigInt(was.balance ?? 0).toString()
+      if ((was.nonce ?? is.nonce) !== undefined) account.nonce = String(was.nonce ?? 0)
+      if (is.code !== undefined) account.code = was.code ?? '0x'
+      for (const slot of Object.keys({ ...was.storage, ...is.storage })) slots.set(slot, was.storage?.[slot as `0x${string}`] ?? ZERO)
+    }
+  }
+  return [...back.values()].map(({ account, slots }) => ({ ...account, storage: [...slots] }))
 }
 
 const signed = (type: string) => /^t_int/.test(type)
@@ -64,6 +103,12 @@ export function sorted({ seen, printed }: Answer): { known: Variable[]; untouche
     known: seen.state.flatMap((v) => (waits(v) ? inside(v.name) : [v, ...inside(v.name)])),
     untouched: seen.state.filter((v) => waits(v) && !inside(v.name).length).map((v) => v.name),
   }
+}
+
+/** Of state variables or their names, those that `own` lists, in that order, and the others. */
+export function apart<T>(list: T[], name: (v: T) => string, own: string[] = []): [T[], T[]] {
+  const at = (v: T) => own.indexOf(name(v).split(/[[.]/)[0])
+  return [list.filter((v) => at(v) >= 0).sort((a, b) => at(a) - at(b)), list.filter((v) => at(v) < 0)]
 }
 
 /** Names whose value is not what it was. One that has just come up has not changed. */

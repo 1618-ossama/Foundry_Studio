@@ -1,9 +1,10 @@
-//! Variables by name, read from Foundry's own debugger (`forge test --debug`, `cast run --debug`), which
-//! takes commands on standard input. One session stays open while a run is on screen: it needs about 100 MB,
+//! Variables by name, read from Foundry's own debugger (`forge test --debug`, `cast run --debug`, `cast call --debug`),
+//! which takes commands on standard input. One session stays open while a run is on screen: it needs about 100 MB,
 //! and answers at once where starting it again would take a second each time.
 //!
-//! It runs the test or transaction a second time. So every answer comes with the pc and the gas of its step,
-//! and the UI compares them with the recording before it shows a value.
+//! It runs the test, transaction or call a second time, and that may not be the same run: a fork moves on, and some of
+//! a block cannot be told to `cast call`. So it begins with where each step is and what is on top of its stack. All that
+//! a run reads from outside passes there, and the UI shows no value from where that differs from the recording.
 
 use crate::debug::Debug;
 use crate::forge::{unfamiliar, Env, OUTPUTS, OUTPUTS_ENV};
@@ -90,10 +91,90 @@ impl Vars {
 #[derive(Deserialize)]
 pub struct Start {
     id: u64,
-    /// A mined transaction. Without it, the test that the other fields select, as for `forge.debug`.
+    /// A mined transaction. Without it and `call`, the test that the other fields select, as for `forge.debug`.
     hash: Option<String>,
+    call: Option<Simulated>,
+    /// The steps that are to be compared, counted over the whole run: the first and last of each stretch.
+    #[serde(default)]
+    shown: Vec<(u64, u64)>,
     #[serde(flatten)]
     test: Debug,
+}
+
+/// A call that nobody has mined: on the state at the end of a block, but for what `accounts` say. Numbers are decimal.
+#[derive(Deserialize)]
+struct Simulated {
+    from: String,
+    /// Without it, `data` is deployed.
+    to: Option<String>,
+    data: String,
+    block: u64,
+    value: String,
+    gas: Option<String>,
+    /// The most that is paid for gas, and what of it is beyond the base fee.
+    fees: Option<(String, String)>,
+    #[serde(default)]
+    accounts: Vec<Account>,
+}
+
+/// What an account has there that it does not have at the end of the block.
+#[derive(Deserialize)]
+struct Account {
+    address: String,
+    balance: Option<String>,
+    nonce: Option<String>,
+    code: Option<String>,
+    #[serde(default)]
+    storage: Vec<(String, String)>,
+}
+
+impl Simulated {
+    /// What `cast call` is told. Each part is looked at, so that none of them is an option.
+    fn args(&self) -> Result<Vec<String>> {
+        let checked = |s: &str, ok: bool| match ok {
+            true => Ok(s.to_string()),
+            false => Err(StudioError::BadRequest(format!("Not part of a call: {}", cut(s, 80)))),
+        };
+        let hex = |s: &str| s.strip_prefix("0x").is_some_and(|h| h.len() % 2 == 0 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+        let bytes = |s: &str| checked(s, hex(s));
+        let sized = |s: &str, n: usize| checked(s, hex(s) && s.len() == 2 + 2 * n);
+        let number = |s: &str| checked(s, (1..80).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()));
+
+        let mut set =
+            vec![("--from", sized(&self.from, 20)?), ("--block", self.block.to_string()), ("--value", number(&self.value)?)];
+        if let Some(gas) = &self.gas {
+            set.push(("--gas-limit", number(gas)?));
+        }
+        if let Some((most, tip)) = &self.fees {
+            set.extend([("--gas-price", number(most)?), ("--priority-gas-price", number(tip)?)]);
+        }
+        for a in &self.accounts {
+            let who = sized(&a.address, 20)?;
+            if let Some(v) = &a.balance {
+                set.push(("--override-balance", format!("{who}:{}", number(v)?)));
+            }
+            if let Some(v) = &a.nonce {
+                set.push(("--override-nonce", format!("{who}:{}", number(v)?)));
+            }
+            if let Some(v) = &a.code {
+                set.push(("--override-code", format!("{who}:{}", bytes(v)?)));
+            }
+            for (slot, v) in &a.storage {
+                set.push(("--override-state-diff", format!("{who}:{}:{}", sized(slot, 32)?, sized(v, 32)?)));
+            }
+        }
+        // `--create` is a command of its own, and takes nothing after the code.
+        match &self.to {
+            Some(to) => set.extend([("--data", bytes(&self.data)?), ("--", sized(to, 20)?)]),
+            None => set.push(("--create", bytes(&self.data)?)),
+        }
+        // What Linux takes: 128 KB for one of them, and 2 MB for all.
+        if set.iter().any(|(_, v)| v.len() >= 1 << 17) || set.iter().map(|(n, v)| n.len() + v.len() + 20).sum::<usize>() > 3 << 19
+        {
+            return Err(StudioError::BadRequest("Foundry cannot be given a call as large as this one".into()));
+        }
+        Ok(set.into_iter().flat_map(|(name, value)| [name.to_string(), value]).collect())
+    }
 }
 
 #[derive(Deserialize)]
@@ -228,19 +309,59 @@ impl Talk {
     }
 }
 
+/// Where each of these steps is and the word on top of its stack, a line for each. One that the run does not have is empty.
+fn listed(mut ask: impl FnMut(&str) -> Result<Vec<String>>, shown: &[(u64, u64)]) -> Result<String> {
+    if shown.iter().map(|(from, to)| to.saturating_sub(*from)).fold(0, u64::saturating_add) > 2_000_000 {
+        return Err(StudioError::BadRequest("Too many steps".into()));
+    }
+    let steps: Vec<u64> = shown.iter().flat_map(|(from, to)| *from..=*to).collect();
+    let mut out = String::new();
+    // Five lines are printed for each, and an answer keeps 5000.
+    for some in steps.chunks(800) {
+        let asked: Vec<String> = some.iter().map(|n| format!("goto {n}\nstack 1")).collect();
+        let mut found: Vec<(u64, Option<String>)> = vec![];
+        for line in ask(&asked.join("\n"))? {
+            if let Some(at) = position(&line).filter(|at| some.get(found.len()) == Some(&at.step)) {
+                found.push((at.pc, None));
+            } else if let (Some((_, top @ None)), Some((_, word))) =
+                (found.last_mut(), line.strip_prefix("  [").and_then(|l| l.split_once("] 0x")))
+            {
+                *top = Some(word.trim().into());
+            }
+        }
+        for k in 0..some.len() {
+            if let Some((pc, top)) = found.get(k) {
+                out += &format!("{pc} {}", top.as_deref().unwrap_or_default());
+            }
+            out.push('\n');
+        }
+    }
+    Ok(out)
+}
+
 impl Studio {
     /// `place` is where a test compiles.
     fn vars_command(&self, p: &mut Start, place: &Env) -> Result<(Command, &'static str)> {
         let root = self.project_root()?;
-        let tool = if p.hash.is_some() { "cast" } else { "forge" };
-        let mut cmd = command(&self.resolve_tool(tool)?.0);
-        cmd.current_dir(&root).envs(env_guard(&root)).envs(QUIET_GIT).env("NO_COLOR", "1");
-        if let Some(hash) = &p.hash {
-            if hash.len() != 66 || !hash.starts_with("0x") || !hash[2..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        let of_node = match (&p.hash, &p.call) {
+            (Some(hash), _)
+                if hash.len() != 66 || !hash.starts_with("0x") || !hash[2..].bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
                 return Err(StudioError::BadRequest("Not the hash of a transaction".into()));
             }
+            (Some(hash), _) => Some(("run", vec![hash.clone()])),
+            (_, Some(call)) => Some(("call", call.args()?)),
+            _ => None,
+        };
+        let tool = if of_node.is_some() { "cast" } else { "forge" };
+        let mut cmd = command(&self.resolve_tool(tool)?.0);
+        cmd.current_dir(&root).envs(env_guard(&root)).envs(QUIET_GIT).env("NO_COLOR", "1");
+        if let Some((verb, args)) = of_node {
             let url = self.anvil.lock().unwrap().url().ok_or(StudioError::NoNode)?;
-            cmd.args(["run", hash, "--debug", "--with-local-artifacts"]).env("ETH_RPC_URL", url).envs(OUTPUTS_ENV);
+            // On a chain that it knows, it would ask Sourcify about each contract that is not in the project.
+            let alone = ["--debug", "--with-local-artifacts", "--disable-external-identification"];
+            cmd.arg(verb).args((verb == "call").then_some("--trace")).args(alone).args(args);
+            cmd.env("ETH_RPC_URL", url).envs(OUTPUTS_ENV);
             // It asks the compiler for other things than the app does, and would leave them in the project's folders.
             cmd.envs(self.aside("variables").env());
         } else {
@@ -262,7 +383,7 @@ impl Studio {
             return Err(StudioError::Cancelled);
         }
         // A test is compiled where its debug run was, and nobody else may be at it meanwhile.
-        let mut turn = p.hash.is_none().then(|| self.filled.lock().unwrap_or_else(PoisonError::into_inner));
+        let mut turn = (p.hash.is_none() && p.call.is_none()).then(|| self.filled.lock().unwrap_or_else(PoisonError::into_inner));
         let place = turn.as_mut().map(|t| self.for_debugger(t, &p.test.opts)).transpose()?.map(|p| p.1).unwrap_or_default();
         // Only there while Forge compiles it.
         let _replay = p.test.replay.as_ref().map(|r| self.replay_file_in_turn(r)).transpose()?;
@@ -302,13 +423,17 @@ impl Studio {
             turn.session = Some(session.clone());
         }
         // However long the project takes to compile and the test to run: whoever looks elsewhere stops it.
-        let answer = session.talk.lock().unwrap().ask("goto 0", None);
+        let mut talk = session.talk.lock().unwrap();
+        let answer = talk.ask("goto 0", None);
         if !self.vars.is_open(p.id) {
             return Err(StudioError::Cancelled);
         }
         let said = match answer {
             Ok(lines) => match lines.iter().rev().find_map(|l| position(l)) {
-                Some(at) => return Ok(json!({ "last": at.last, "compiled": compiled })),
+                Some(at) => {
+                    let steps = listed(|command| self.ask_vars(p.id, &mut talk, command), &p.shown)?;
+                    return Ok(json!({ "last": at.last, "compiled": compiled, "steps": steps }));
+                }
                 None => lines,
             },
             Err(lines) => lines,
@@ -323,6 +448,16 @@ impl Studio {
         })
     }
 
+    fn ask_vars(&self, id: u64, talk: &mut Talk, command: &str) -> Result<Vec<String>> {
+        talk.ask(command, Some(PATIENCE)).map_err(|_| {
+            // Stopped meanwhile, or it no longer answers.
+            if !self.vars.end(id) {
+                return StudioError::Cancelled;
+            }
+            StudioError::BadRequest("Foundry's debugger has stopped answering.".into())
+        })
+    }
+
     pub(crate) fn vars_at(&self, p: At) -> Result<Value> {
         if p.print.len() > 200 || p.print.iter().any(|e| e.is_empty() || e.len() > 500 || e.contains(char::is_control)) {
             return Err(StudioError::BadRequest("This cannot be looked up".into()));
@@ -331,15 +466,7 @@ impl Studio {
         // Replaced by that of another run, such as in a second window. It can be opened again.
         let Some(session) = session else { return Ok(Value::Null) };
         let mut talk = session.talk.lock().unwrap();
-        let mut ask = |command: &str| {
-            talk.ask(command, Some(PATIENCE)).map_err(|_| {
-                // Stopped meanwhile, or it no longer answers.
-                if !self.vars.end(p.id) {
-                    return StudioError::Cancelled;
-                }
-                StudioError::BadRequest("Foundry's debugger has stopped answering.".into())
-            })
-        };
+        let mut ask = |command: &str| self.ask_vars(p.id, &mut talk, command);
         let went = ask(&format!("goto {}", p.step))?;
         let at = went.iter().find_map(|l| position(l)).filter(|at| at.step == p.step);
         // The recording and this run are of different lengths.
@@ -415,6 +542,80 @@ mod tests {
         assert_eq!(variable("Breakpoint #1 set at src/A.sol:3"), None);
         let key = r#"names["a = b"]"#;
         assert_eq!(looked_up(&format!("uint256 {key} = 3 [slot 0xdf]"), key), v("uint256", key, "3", Some("slot 0xdf")));
+    }
+
+    /// What is told to `cast` comes from the page, and must not become an option of its own.
+    #[test]
+    fn a_call_is_told_part_by_part() {
+        let (from, to) = ("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "0x5FbDB2315678afecb367f032d93F642f64180aa3");
+        let args = |more: Value| {
+            let mut call = json!({ "from": from, "to": to, "data": "0x1234", "block": 7, "value": "5" });
+            call.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            serde_json::from_value::<Simulated>(call).unwrap().args().map(|a| a.join(" ").replace(from, "ME").replace(to, "IT"))
+        };
+        assert_eq!(args(json!({})).unwrap(), "--from ME --block 7 --value 5 --data 0x1234 -- IT");
+        assert_eq!(
+            args(json!({ "to": null, "gas": "9", "fees": ["3", "1"] })).unwrap(),
+            "--from ME --block 7 --value 5 --gas-limit 9 --gas-price 3 --priority-gas-price 1 --create 0x1234"
+        );
+        let (slot, v) = (format!("0x{}", "0".repeat(64)), format!("0x{}", "1".repeat(64)));
+        let it = json!({ "address": to, "balance": "1", "nonce": "2", "code": "0x", "storage": [[slot, v]] });
+        assert_eq!(
+            args(json!({ "accounts": [it, { "address": from, "balance": "4" }] })).unwrap(),
+            format!("--from ME --block 7 --value 5 --override-balance IT:1 --override-nonce IT:2 --override-code IT:0x --override-state-diff IT:{slot}:{v} --override-balance ME:4 --data 0x1234 -- IT")
+        );
+        for wrong in [
+            json!({ "from": "--help" }),
+            json!({ "from": "0x12" }),
+            json!({ "to": "-h" }),
+            json!({ "to": format!("{to}00") }),
+            json!({ "data": "0x123" }),
+            json!({ "data": "--json" }),
+            json!({ "data": "1234" }),
+            json!({ "value": "" }),
+            json!({ "value": "-1" }),
+            json!({ "value": "0x5" }),
+            json!({ "gas": "1 2" }),
+            json!({ "fees": ["1", "x"] }),
+            json!({ "accounts": [{ "address": "x" }] }),
+            json!({ "accounts": [{ "address": to, "code": "0x1" }] }),
+            json!({ "accounts": [{ "address": to, "storage": [["0x0", v]] }] }),
+            json!({ "accounts": [{ "address": to, "nonce": "1:2" }] }),
+            // Longer than Linux takes as one argument, and as all of them.
+            json!({ "data": format!("0x{}", "00".repeat(1 << 16)) }),
+            json!({ "accounts": vec![json!({ "address": to, "code": format!("0x{}", "00".repeat(60_000)) }); 14] }),
+        ] {
+            assert!(args(wrong.clone()).is_err(), "{}", cut(&wrong.to_string(), 200));
+        }
+    }
+
+    #[test]
+    fn steps_are_listed_with_what_is_on_top_of_their_stack() {
+        let mut asked = vec![];
+        let said = [
+            "src/A.sol:5  (step 0/3, pc 0, PUSH1, gas 9)",
+            "    5 | contract A {",
+            "Stack: empty",
+            "src/A.sol:6 in f  (step 1/3, pc 2, ADD, gas 8)",
+            "    6 | // x  (step 9/9, pc 9, ADD, gas 9)",
+            "Stack: 2 words, top first",
+            "  [1] 0x40",
+            "  ... 1 more below",
+            "no source for this step in 0x5f  (step 3/3, pc 7, STOP, gas 1)",
+            "Stack: 1 words, top first",
+            "  [0] 0x1",
+            "Invalid step 4; max step is 3",
+            "Stack: 1 words, top first",
+            "  [0] 0x1",
+        ];
+        let ask = |command: &str| {
+            asked.push(command.to_string());
+            Ok(said.map(String::from).to_vec())
+        };
+        assert_eq!(listed(ask, &[(0, 1), (3, 4)]).unwrap(), "0 \n2 40\n7 1\n\n");
+        assert_eq!(asked, ["goto 0\nstack 1\ngoto 1\nstack 1\ngoto 3\nstack 1\ngoto 4\nstack 1"]);
+        assert_eq!(listed(|_| panic!(), &[]).unwrap(), "");
+        assert!(listed(|_| panic!(), &[(0, u64::MAX), (0, 9)]).is_err());
     }
 
     #[test]

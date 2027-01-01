@@ -201,13 +201,13 @@ function FramesView({ run, i, names, seek }: { run: Run; i: number; names: Names
 
 /** What someone wants to look at is not another thing in the next run. */
 const useChosen = create<{ tab?: StateTab }>(() => ({}))
-export type StateTab = 'vars' | 'memory' | 'storage' | 'calldata' | 'frames'
-export function StateView({ run, i, valued, names, seek }: { run: Run; i: number; /** The step at which variables are read. */ valued: number; names: Names; seek: (i: number) => void }) {
+export type StateTab = 'vars' | 'stack' | 'memory' | 'storage' | 'calldata' | 'frames'
+export function StateView({ run, i, valued, names, texts, seek, stack }: { run: Run; i: number; /** The step at which variables are read. */ valued: number; names: Names; texts?: Record<string, string>; seek: (i: number) => void; /** The stack is one of the tabs, and not beside them. */ stack: boolean }) {
   const op = run.steps[i].op
   const project = useStore((s) => !!s.project)
   const first = (): StateTab => (!noVariables(run, names, project) ? 'vars' : run.frames.length > 1 ? 'frames' : 'storage')
   const { tab: chosen } = useChosen()
-  const tab = chosen ?? first()
+  const tab = chosen && (stack || chosen !== 'stack') ? chosen : first()
   // Reading them takes a second run. It begins when they are looked at, and then goes on behind another tab.
   const [read, setRead] = useState(tab === 'vars')
   useEffect(() => { if (tab === 'vars') setRead(true) }, [tab])
@@ -215,14 +215,15 @@ export function StateView({ run, i, valued, names, seek }: { run: Run; i: number
     <div className="dbg-pane fill">
       <Tabs value={tab} onValue={(tab) => useChosen.setState({ tab })} tabs={[
         { id: 'vars', label: 'Variables' },
+        ...(stack ? [{ id: 'stack' as const, label: 'Stack' }] : []),
         { id: 'memory', label: /^M(STORE8?|LOAD|COPY)$|COPY$/.test(op) ? 'Memory •' : 'Memory' },
         { id: 'storage', label: /^[ST](LOAD|STORE)$/.test(op) ? 'Storage •' : 'Storage' },
         { id: 'calldata', label: op.startsWith('CALLDATA') ? 'Calldata •' : 'Calldata' },
         { id: 'frames', label: 'Call frames', count: run.frames.length },
       ]} />
-      <div className="grow" hidden={tab !== 'vars'}>{read && <VarsView run={run} k={valued} names={names} />}</div>
+      <div className="grow" hidden={tab !== 'vars'}>{read && <VarsView run={run} k={valued} names={names} texts={texts} />}</div>
       <div className="grow" hidden={tab === 'vars'}>
-        {tab === 'vars' ? null : tab === 'memory' ? <MemoryView run={run} i={i} /> : tab === 'storage' ? <StorageView run={run} i={i} names={names} /> : tab === 'calldata' ? <CalldataView run={run} i={i} names={names} /> : <FramesView run={run} i={i} names={names} seek={seek} />}
+        {tab === 'vars' ? null : tab === 'stack' ? <StackView run={run} i={i} /> : tab === 'memory' ? <MemoryView run={run} i={i} /> : tab === 'storage' ? <StorageView run={run} i={i} names={names} /> : tab === 'calldata' ? <CalldataView run={run} i={i} names={names} /> : <FramesView run={run} i={i} names={names} seek={seek} />}
       </div>
     </div>
   )

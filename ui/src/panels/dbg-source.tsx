@@ -81,7 +81,7 @@ export function isOwnCode(c: Contract, pc: number, builds: Record<string, Build>
 
 /** What the debugger adds: the lines of the statement it is at, and breakpoints. */
 export interface Marks {
-  at?: { path: string; line: number; endLine: number }
+  at?: { path: string; line: number; endLine: number; text: string }
   /** Of a line with a breakpoint: whether this run gets there. */
   point: (path: string, line: number) => boolean | undefined
   press: (path: string, line: number, run: boolean) => void

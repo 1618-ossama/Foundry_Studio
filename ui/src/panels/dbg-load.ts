@@ -48,6 +48,8 @@ export interface Run extends Analysis {
   gasLimit?: Hex
   /** Of the transaction, or of the one a simulated call ran in the place of. Without it, the latest state. */
   place?: Place
+  /** Of a simulated call: the block at whose end it ran, or that its place is in. */
+  block?: Hex
   /** Why a run in that place may differ from the original for another reason than its changes. */
   doubt?: string
   trace: StepTrace
@@ -117,7 +119,7 @@ export async function load(target: DebugTarget): Promise<Run> {
   if (target.kind === 'test') return loadTest(target)
   const extra = extras.get(target) ?? {}
   let from: Hex, to: Hex | null, input: Hex, value: bigint, gasLimit: Hex | undefined
-  let trace: StepTrace, created: Hex | null = null, place = extra.place, code: Hex | undefined
+  let trace: StepTrace, created: Hex | null = null, place = extra.place, code: Hex | undefined, block: Hex | undefined
   // Asked at the same time, so that nobody waits longer.
   const doubt = place && doubtAbout(place)
   if (target.kind === 'tx') {
@@ -139,14 +141,14 @@ export async function load(target: DebugTarget): Promise<Run> {
     input = request.data ?? '0x'
     value = BigInt(request.value ?? 0)
     gasLimit = request.gas
-    trace = await traceCall(request, code, place)
+    ;[trace, block] = await Promise.all([traceCall(request, code, place), place?.block ?? rpc<Hex>('eth_blockNumber')])
   }
   const analysis = analyse(trace, { to, input, value, created, gasLimit: gasLimit && Number(gasLimit) }, trace.memory)
   await readItems(analysis, (f) => (f.type.startsWith('CREATE') ? f.input : f.id === 0 && code ? code : rpc<Hex>('eth_getCode', f.codeAddress, 'latest').catch(() => undefined)))
   findCreations(analysis, { memory: trace.memory, contracts: shared.known(), imported: !!get().imported.length })
   const calleeHasCode = !trace.structLogs.length && !!to && (await rpc<Hex>('eth_getCode', to, 'latest')) !== '0x'
   const reason = trace.failed ? decodeRevert(trace.returnValue, shared.known()) ?? analysis.steps.at(-1)?.error : undefined
-  return { ...analysis, id: ++ids, target, from, to, input, value, gasLimit, place, doubt: await doubt, trace, calleeHasCode, reason }
+  return { ...analysis, id: ++ids, target, from, to, input, value, gasLimit, place, block, doubt: await doubt, trace, calleeHasCode, reason }
 }
 
 export async function latestTransaction(): Promise<Hex | undefined> {

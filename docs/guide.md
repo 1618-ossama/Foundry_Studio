@@ -21,7 +21,9 @@ Foundry Studio runs the real Foundry tools (forge, cast, anvil, chisel) on your 
 | Bitcoin | `Ctrl+5` | A private Bitcoin chain, with your own Bitcoin Core |
 | Learn | `Ctrl+6` | Experiments and challenges |
 
-**A panel opens where you are.** Debug a failing test in *Test*, and the debugger opens beside it, then the code beside that. If there is no room it becomes a tab. There is one of each panel, so it leaves the place it had, and it takes along what it holds: a terminal its shell, the editor its cursor, the debugger its step. Only the frame of a plugin view starts anew.
+**A panel opens where you are.** Debug a failing test in *Test*, and the debugger opens beside it, then the code beside that. Where one of them would get too little room, it becomes a tab. There is one of each panel, so it leaves the place it had, and it takes along what it holds: a terminal its shell, the editor its cursor, the debugger its step. Only the frame of a plugin view starts anew.
+
+**One panel for the whole workspace.** `Ctrl+Shift+M`, two presses on its tab or the button at the right end of its tabs let a panel fill the workspace. The same brings the others back as they were, and so does opening one of them. The app always starts with all of them.
 
 Drag tabs to rearrange, split or float panels; the layout is remembered. `Ctrl+K` opens any panel by name. *Reset … layout* there brings the panels of a workspace home. It also runs all tests, starts and stops the node, formats the open file, and opens or closes projects.
 
@@ -236,7 +238,7 @@ One mined transaction from request to state change: sender, target, calldata, re
 
 Steps through a mined transaction, a simulated call or a test, by source line or by opcode, with variables, stack, memory, storage, calldata and gas. *Edit and re-run* compares the new run with the previous one. *Playground* runs assembly you write, by opcode.
 
-**Lines** goes from one line of Solidity to the next. Each button has a small one beside it that does the same backwards:
+**Lines** goes from one line of Solidity to the next. The source has the most room there: 80 characters of a line beside the tests in a window of 1480 pixels, and 120 if the debugger [fills the workspace](#dashboard). Each button has a small one beside it that does the same backwards:
 
 | Button | Keys | Backwards | Goes |
 |---|---|---|---|
@@ -251,15 +253,16 @@ Steps through a mined transaction, a simulated call or a test, by source line or
 - A modifier counts as part of its function. A loop stops at each line every time round, but one written on a single line only once.
 - The optimizer moves and merges code. With `via_ir` and the optimizer on, some lines are missing for that reason, and now and then one comes too early.
 
-**Opcodes** takes single steps, with `←` and `→`. *Jump to* finds the next storage write, call, log or jump. Instructions that the compiler adds belong to no line; the last one before stays on screen, in grey.
+**Opcodes** takes single steps, with `←` and `→`, and shows the instructions and the stack beside the source. In *Lines*, the stack is one of the tabs. *Jump to* finds the next storage write, call, log or jump. Instructions that the compiler adds belong to no line; the last one before stays on screen, in grey.
 
-**Variables** shows local variables and state by name, with type and value, as they are before the current line runs. What has changed since the last stop is marked. Entries of mappings appear once the run has gone to them; the field below looks up others, such as `balanceOf[0x…]`, `list[0]` or `p.x`.
+**Variables** shows local variables and state by name, with type and value, as they are before the current line runs. State that your contract or its bases in the project declare comes first, and what it has from libraries such as `forge-std` after it. What has changed since the last stop is marked. Entries of mappings appear once the run has gone to them; the field below looks up others, such as `balanceOf[0x…]`, `list[0]` or `p.x`.
 
-- The values come from Foundry's own debugger, which runs the test or transaction a second time. The app compares both runs at every step and shows nothing where they differ.
-- They can be read of tests and of mined transactions with source in the open project, not of simulated calls or the built-in labs. For a transaction, Foundry compiles the project once more, in a folder of the app's own.
+- The values come from Foundry's own debugger, which runs the test, transaction or call a second time. The app compares both runs step by step. If they part, it shows nothing from there on, and says after which instruction.
+- They can be read of tests, of mined transactions and of simulated calls, with source in the open project. The built-in labs have none. For transactions and calls, Foundry compiles the project once more, in a folder of the app's own.
+- A transaction that you edit and run again keeps its place: the state before it, with the time, fees and random number of its block. Foundry sees two things otherwise: it takes the gas limit of the call for `block.gaslimit`, and it does not take the price of the gas from the sender beforehand. A contract that asks for these has variables up to there.
 - **With the optimizer on, a value may be a little behind.** Compiled via IR, local variables are not known at all. For a test, *Run without it* compiles without both; gas and opcodes are then not those of your settings, and the app says so.
 - State that the run has not touched so far has no value here. *Storage* reads it from the node.
-- On a node the app did not start, reading variables runs the block again up to the transaction, with many requests, so it waits until you press *Read variables*.
+- On a node the app did not start, reading the variables of a transaction, or of a call in its place, takes many requests. So it waits until you press *Read variables*.
 
 - The **stack** holds up to 1024 words of 32 bytes; only the items near the top are reachable by `DUP` and `SWAP`, and by `DUPN` and `SWAPN` since Glamsterdam.
 - **Gas** of a step is all that it cost, without what a call spent inside. The end of a call has costs as well: storing the code of a new contract, the gas that a failure burns, and since Glamsterdam the gas for new state that comes back. In a test, Forge runs each call as a transaction of its own, whose base cost stands beside the call.
@@ -788,6 +791,7 @@ In the app, this page has a table of every instruction with its stack items and 
 | `Ctrl+K` or `Ctrl+Shift+P` | Command palette |
 | `Ctrl+P` | Go to a file |
 | `F6`, `Shift+F6` | To the next panel on screen, or back |
+| `Ctrl+Shift+M` | Let the panel fill the workspace, or bring the others back |
 | `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | Larger text, smaller text, usual size |
 | `Ctrl+B` | Build the project |
 | `Ctrl+1` to `Ctrl+6` | Develop, Observe, Simulate, Test, Bitcoin, Learn |

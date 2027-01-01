@@ -22,11 +22,9 @@ The app takes hardly longer than Foundry itself, and the debugger opens at once 
 
 Everything works under the rules before and after the upgrade, and *Gas* shows what it means for your contracts. What an upgrade changes stands in one file, because the next one is planned for 2027, too. The [changelog](../CHANGELOG.md) has the details.
 
-### 4. Room for the debugger
+### 4. Room for the debugger: done
 
-- In a window of the usual size, the debugger shows 41 characters of a line when it is opened from the editor, 80 beside the tests, and only 67 with the whole width, because opcodes and stack take the room. Formatted Solidity has up to 120. So, by line, the source comes first and the opcodes step back.
-- A panel can fill its workspace and go back, by a button and by a key. One that would get too little room opens as a tab instead of beside the others.
-- *Variables* shows those of your contract before those of `forge-std`, and also works for simulated calls.
+The source comes first, any panel can fill its workspace, and *Variables* works for calls that nobody has mined, too. The [changelog](../CHANGELOG.md) has the details.
 
 ### 5. Help when stuck
 

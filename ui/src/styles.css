@@ -60,6 +60,12 @@ kbd { font: 11px var(--mono); color: var(--muted); background: var(--raised); bo
   --dv-separator-border: var(--line); --dv-tab-divider-color: var(--line); --dv-active-sash-color: var(--s1); --dv-paneview-active-outline-color: var(--s1); --dv-drag-over-background-color: rgb(51 140 237 / .18); --dv-icon-hover-background-color: var(--hover); --dv-tabs-container-scrollbar-color: var(--line-strong);
 }
 .panel { height: 100%; overflow: auto; background: var(--surface); position: relative; } .panel:focus-visible { outline-offset: -2px; }
+/* Behind a group that fills the workspace, where Tab should not go. */
+.dock .dv-view:not(.visible) { visibility: hidden; }
+/* Fills the workspace with a group, or brings the others back. */
+.dock-fill { width: 32px; height: 100%; display: grid; place-items: center; color: var(--muted); } .dock-fill[hidden] { display: none; } .dock-fill:hover { color: var(--text); background: var(--hover); } .dock-fill:focus-visible { outline-offset: -2px; } .dock-fill[aria-pressed=true] { color: var(--accent-text); }
+.dock-fill::before { content: ''; width: 16px; height: 16px; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.5 2.8h3.7v3.7M13 3 9.3 6.7M6.5 13.2H2.8V9.5M3 13l3.7-3.7'/%3E%3C/svg%3E"); }
+.dock-fill[aria-pressed=true]::before { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13 6.6H9.4V3M9.6 6.4l3.7-3.7M3 9.4h3.6V13M6.4 9.6l-3.7 3.7'/%3E%3C/svg%3E"); }
 /* Panels that manage their own scrolling start with .fill */
 .fill { height: 100%; display: flex; flex-direction: column; min-height: 0; } .fill > .grow, .grow { flex: 1; min-height: 0; min-width: 0; overflow: auto; }
 .pad { padding: 14px; display: grid; gap: 14px; align-content: start; grid-template-columns: minmax(0, 1fr); }

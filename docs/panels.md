@@ -10,7 +10,7 @@ Every panel is one default-exported React component in `ui/src/panels/<Name>.tsx
 | `ui/src/lib/chain.ts` | `rpc`, `ensureNode`, `deploy`, `write`, `read`, `send`, `sandbox`, `snapshot`, `traceTx`, `traceCall`, `placeOf`, `callTree`, `stateDiff`, `identify`, `behind` (what a proxy points to), `runTool` (Cast and Forge) |
 | `ui/src/lib/{names,proxy,unmined}.ts` | Names that two addresses share, whose layout names a slot, and which RPC methods change the chain without a block |
 | `ui/src/lib/built.ts` | `have` and `completed`: what the page has of a build, and how the rest is asked for |
-| `ui/src/lib/solidity.ts` | `outline`: the contracts and functions of a file, also of one that does not compile. `places`: finds code again after an edit |
+| `ui/src/lib/solidity.ts` | `outline`: the contracts and functions of a file, also of one that does not compile. `declared`: what each contract inherits from and which state it declares. `places`: finds code again after an edit |
 | `ui/src/plugins/registry.ts` | `candidates` and `decodeCallAt`: which ABI decodes, in which order, and whether the contract is known or guessed |
 | `ui/src/panels/report.ts` | `saveReport`: results as a new file in `reports/` |
 | `ui/src/lib/{evm,abi,storage,format,opcodes}.ts` | Assembler, disassembler, source maps, trace analysis, ABI parsing and decoding, slot maths, formatting |
@@ -30,7 +30,7 @@ Every panel is one default-exported React component in `ui/src/panels/<Name>.tsx
 - **Work only for what is seen.** A panel goes on while it is hidden. If what it shows takes long to get, wait until the panel is in `shown`.
 - **Guard against stale async results**: an effect that awaits must ignore its result after cleanup. Refresh what shows the chain as it is now when `useChainState()` changes; recorded things, such as a trace, do not reload. Select narrow slices of the store; never return a new object or array from a selector.
 - **Money is `bigint`.** Convert to `number` only for drawing.
-- Panels are docked at widths from about 300 px up. No horizontal page scroll; use `minmax(0, 1fr)`, wrapping rows and `Split`.
+- Panels are docked at widths from about 300 px up. No horizontal page scroll; use `minmax(0, 1fr)`, wrapping rows and `Split`. If a panel is of no use below a greater width, say so as `needs` in `PANELS`: where it would get less, it opens as a tab.
 - Panel-specific CSS goes in `ui/src/panels/<Name>.css`, imported by the panel, with every class prefixed (`.dbg-…`). Use theme tokens, never raw hex.
 - Look: dense, calm, IDE-like. Flat surfaces with hairline dividers; no nested cards, gradients, glows, emoji or decorative icons. Sentence case. Monospace only for code, hashes and hex. The orange `primary` button is for the one main action in a view.
 - Charts: series colours come from `SERIES` slots in fixed order and follow the entity; one y axis; a legend for two or more series; text uses text tokens, never the series colour. Status is an icon plus a word (`Badge`), never colour alone.

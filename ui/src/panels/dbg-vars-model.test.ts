@@ -1,7 +1,7 @@
 import { keccak256, toHex, type Hex } from 'viem'
 import { describe, expect, it } from 'vitest'
 import type { StorageLayout } from '../types'
-import { changed, entries, numbers, sentence, shown, sorted, type Variable } from './dbg-vars-model'
+import { apart, changed, entries, numbers, parting, sentence, shown, sorted, undo, type Variable } from './dbg-vars-model'
 
 const v = (name: string, value: string): Variable => ({ name, value, type: 'uint256', place: null })
 const word = (n: bigint | number) => toHex(BigInt.asUintN(256, BigInt(n)), { size: 32 }).slice(2)
@@ -28,6 +28,42 @@ describe('variables of Foundry’s debugger', () => {
   it('numbers steps over the whole run, those left out included', () => {
     expect(numbers([{}, {}, { gap: 40 }, {}, { gap: 2 }], 100)).toEqual([100, 101, 142, 143, 146])
     expect(numbers([{}, {}])).toEqual([0, 1])
+  })
+
+  it('finds where a second run is not the one shown', () => {
+    const step = (pc: number, op: string, ...stack: string[]) => ({ pc, op, stack: stack as Hex[] })
+    const steps = [step(0, 'PUSH1'), step(2, 'TIMESTAMP', '0x05'), step(3, 'GAS', '0x05', `0x${word(77)}`), step(4, 'CALL', '0x05', '0x4d', '0x2710'), step(5, 'GAS', '0x1'), step(6, 'SWAP1', '0x1', '0x2000')]
+    const same = ['0 ', '2 5', '3 4d', '4 2710', '5 1', '6 2000']
+    const but = (k: number, line: string) => same.map((l, n) => (n === k ? line : l)).join('\n')
+    expect(parting(steps, same.join('\n'))).toBe(-1)
+    expect(parting(steps, but(2, '3 4e')), 'another time of the block').toBe(2)
+    expect(parting(steps, but(1, '9 5')), 'another place').toBe(1)
+    expect(parting(steps, but(0, '0 5')), 'something where there is nothing').toBe(0)
+    // What is left is given to a call, where nobody reads it. In a variable it counts.
+    expect(parting(steps, but(3, '4 9999'))).toBe(-1)
+    expect(parting(steps, but(3, '8 2710'))).toBe(3)
+    expect(parting(steps, but(5, '6 9999'))).toBe(5)
+    expect(parting(steps, same.slice(0, 4).join('\n')), 'a shorter run').toBe(4)
+    expect(parting(steps, '')).toBe(0)
+  })
+
+  it('undoes what transactions have changed, the first of them last', () => {
+    const a = '0xAa', slot = (n: number) => `0x${word(n)}` as Hex
+    const first = { pre: { [a]: { balance: '0x64' as Hex } }, post: { [a]: { balance: '0x5a' as Hex, nonce: 1 }, '0xbb': { balance: '0x5' as Hex, nonce: 1, code: '0x60' as Hex, storage: { [slot(0)]: slot(9) } } } }
+    const then = { pre: { [a]: { balance: '0x5a' as Hex, nonce: 1 }, '0xBB': { balance: '0x5' as Hex, nonce: 1, code: '0x60' as Hex, storage: { [slot(0)]: slot(9) } } }, post: { [a]: { nonce: 2 }, '0xBB': { storage: { [slot(1)]: slot(8) } } } }
+    const byAddress = (l: ReturnType<typeof undo>) => Object.fromEntries(l.map(({ address, ...x }) => [address.toLowerCase(), x]))
+    // Before both, the contract was not there.
+    expect(byAddress(undo([first, then]))).toEqual({ '0xaa': { balance: '100', nonce: '0', storage: [] }, '0xbb': { balance: '0', nonce: '0', code: '0x', storage: [[slot(0), slot(0)], [slot(1), slot(0)]] } })
+    // Before the second it was, and its code stays as it is.
+    expect(byAddress(undo([then]))).toEqual({ '0xaa': { balance: '90', nonce: '1', storage: [] }, '0xbb': { balance: '5', nonce: '1', storage: [[slot(0), slot(9)], [slot(1), slot(0)]] } })
+    expect(undo([])).toEqual([])
+  })
+
+  it('puts what the project declares before what comes from libraries', () => {
+    const all = ['_failed', 'IS_TEST', 'kept', 'vault', 'total', 'balanceOf[0x1].x'].map((n) => v(n, '1'))
+    const [mine, theirs] = apart(all, (x) => x.name, ['total', 'vault', 'balanceOf', 'kept'])
+    expect(mine.map((x) => x.name)).toEqual(['total', 'vault', 'balanceOf[0x1].x', 'kept'])
+    expect(theirs.map((x) => x.name)).toEqual(['_failed', 'IS_TEST'])
   })
 
   it('names the entries of mappings that the run went to', () => {

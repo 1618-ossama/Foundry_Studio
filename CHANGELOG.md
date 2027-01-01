@@ -27,8 +27,18 @@ The upgrade begins on Ethereum's main network on 26 January 2027, and has begun 
 - Each transfer of ETH to another account is an event now, and shown with its amount. *Blocks* shows the new access list, and says why a block can use less gas than its transactions pay for.
 - The experiments name the prices of both rules, and work under both.
 
+### Room for the debugger
+
+- **The source comes first.** By line, the debugger shows 80 characters of a line beside the tests, 92 when you open it from the editor, and 121 with the whole width, in a window of 1480 by 920 pixels. Before, these were 80, 41 and 67: the list of opcodes and the stack took the rest. They are in *Opcodes* now, one press away at the same step, and the stack is also a tab in *Lines*.
+- **Any panel can fill its workspace**, with `Ctrl+Shift+M`, two presses on its tab, the button at the right end of its tabs, or from the command palette. The same brings the others back.
+- A panel that would get too little room beside the others opens as a tab, and so does one that would leave them too little.
+- **Variables of simulated calls.** *Debug* beside a function, a revert that you look into, a changed deployment, and a transaction that you edit and run again, which keeps its place in its block. Before, you had to send them first.
+- *Variables* shows the state that your project declares before that of libraries. In a test, three variables of `forge-std` came first.
+- Values are checked more strictly. The app compares Foundry's second run with the one on screen at every step, and no longer only the place and the gas at the current one, which can be the same although a value is not. If the runs part, it says after which instruction.
+
 ### Right answers
 
+- **No outside service is asked about your contracts.** To read the variables of a transaction on a public network or a fork of one, 0.1.0 let Foundry look up every contract that is not in the project at sourcify.dev. So that service could see which addresses you were looking at, although the app says that it uses the network for other things only. This lookup is switched off now.
 - **The steps in the debugger add up.** With what is paid before the first one, which is now stated, they give exactly the gas on the receipt. Before, a contract that creates another one paid 0 for it, and two things were left out: storing the code of a new contract, and the gas that a failed call burns. In tests, what Forge charges for a call as a transaction of its own now stands beside that call.
 - *Deploy* and *Send* leave room for gas only up to what a block holds. A contract that needs more than that is refused with the reason.
 - *Audit* keeps a decision with the code it was made about, and no longer with a line. Before, after an edit "not a flaw" could pass to another finding of the same kind in the file, and the audit could then say that nothing was left to decide. When the function around it has changed, the app asks again; *Still not a flaw* and *It still holds* confirm a decision for the code as it is now. **With 0.1.0 only the line was noted, so you are asked once about everything you have set aside or accepted.**

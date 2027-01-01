@@ -6,7 +6,7 @@ import { Icon } from './components/Icon'
 import { Outcomes, Toasts } from './components/Toasts'
 import { Button, cx, dialogOpen, Modal, Spacer, useDialog } from './components/ui'
 import GoToFile from './components/GoToFile'
-import { Docks, LAYOUTS, nextRegion, ORDER, PANELS, resetLayout } from './docks'
+import { Docks, fill, filling, LAYOUTS, nextRegion, ORDER, PANELS, resetLayout } from './docks'
 import { chainName } from './lib/chain-names'
 import { int } from './lib/format'
 import { sizeKeys } from './lib/size'
@@ -49,6 +49,7 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
       ? { label: node.managed ? 'Stop node' : 'Detach from node', run: () => void guard(() => call('anvil.stop')) }
       : { label: 'Start Anvil node', run: () => void guard(() => call('anvil.start', {})) },
     ...recent.filter((r) => r !== project?.root).map((r) => ({ label: `Open recent project ${r.split('/').pop()} (${r})`, run: () => void guard(() => openProject(r)) })),
+    ...(filling() ? [{ label: filling() === 'back' ? 'Show the other panels again' : 'Fill the workspace with this panel', run: () => fill() }] : []),
     ...ORDER.map((w) => ({ label: `Reset ${LAYOUTS[w].label} layout`, run: () => resetLayout(w) })),
   ].filter((i) => q.toLowerCase().split(' ').every((w) => i.label.toLowerCase().includes(w)))
   // The focus goes back first, so that what the command opens has the last word.
@@ -121,6 +122,7 @@ export function App() {
       if (!e.shiftKey && 'kb'.includes(e.key) && (e.target as Element).closest?.('.xterm')) return
       if (e.key === 'k' || (e.shiftKey && e.key.toLowerCase() === 'p')) { e.preventDefault(); setPalette(true) }
       if (e.key === 'b' && useStore.getState().project) { e.preventDefault(); void build() }
+      if (e.shiftKey && e.key.toLowerCase() === 'm' && !dialogOpen()) { e.preventDefault(); e.stopPropagation(); fill() }
       if (e.key >= '1' && e.key <= '6') { e.preventDefault(); set({ workspace: ORDER[Number(e.key) - 1] }) }
     }
     window.addEventListener('keydown', k, true)

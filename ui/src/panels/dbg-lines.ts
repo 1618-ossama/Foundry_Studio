@@ -82,7 +82,7 @@ export function statements(source: string): Statement[] {
   return out
 }
 
-export interface Place { path: string; line: number; endLine: number; /** Of the project itself, not of a library. */ own: boolean }
+export interface Place { path: string; line: number; endLine: number; /** What `line` says. */ text: string; /** Of the project itself, not of a library. */ own: boolean }
 /** A file a source map points to. */
 export interface SourceFile { path: string; text: string; edits?: Edit[]; own: boolean }
 export type FileOf = (c: Contract, file: number) => SourceFile | undefined
@@ -133,11 +133,13 @@ export function statementAt(list: Statement[], start: number, end: number): Stat
 }
 
 export function linesOf(run: Analysis, codeOf: (frame: number) => Contract | undefined, fileOf: FileOf): Lines {
-  const places: Place[] = [{ path: '', line: 0, endLine: 0, own: false }]
+  const places: Place[] = [{ path: '', line: 0, endLine: 0, text: '', own: false }]
+  const texts = new Map<string, string[]>()
   const known = new Map<string, number>()
   const place = (f: SourceFile, s: Statement) => {
     const key = `${s.line}:${f.path}`
-    if (!known.has(key)) known.set(key, places.push({ path: f.path, line: s.line, endLine: s.endLine, own: f.own }) - 1)
+    if (!texts.has(f.text)) texts.set(f.text, f.text.split('\n'))
+    if (!known.has(key)) known.set(key, places.push({ path: f.path, line: s.line, endLine: s.endLine, text: texts.get(f.text)![s.line - 1].trim(), own: f.own }) - 1)
     const n = known.get(key)!
     places[n].endLine = Math.max(places[n].endLine, s.endLine)
     return n

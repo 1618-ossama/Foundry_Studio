@@ -138,11 +138,12 @@ fn medusa_finds_the_shortest_sequences() {
     let claimed = steps("property_unclaimed()");
     assert_eq!((claimed.len(), &claimed[0]["sender"]), (1, &json!(address(0x20000))), "{claimed:?}");
     let late = steps("property_early()");
-    // Medusa leaves out calls that are not needed. One that only waits is needed if the others do not wait long enough.
+    // Medusa leaves out calls that are not needed. One that only waits is needed if the others do not wait long enough,
+    // and the last one is the call itself.
     let waits: Vec<u64> = late.iter().map(|s| s["time"].as_u64().unwrap()).collect();
     let all: u64 = waits.iter().sum();
     assert!(late.last().unwrap()["function"] == "late()" && all > 1000, "{late:?}");
-    assert!(waits.len() == 1 || waits.iter().all(|t| all - t <= 1000), "{late:?}");
+    assert!(waits[..waits.len() - 1].iter().all(|t| all - t <= 1000), "{late:?}");
     let events = w.events.lock().unwrap();
     let progress: Vec<&Value> = events.iter().filter(|e| e.0 == "fuzzer:progress").map(|e| &e.1).collect();
     assert!(progress.iter().any(|p| p["calls"].as_u64().unwrap() > 0 && p["failed"] == 4), "{progress:?}");

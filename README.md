@@ -4,7 +4,7 @@ A desktop laboratory for the EVM. Write, test, debug, simulate and inspect smart
 
 Ships as a Linux AppImage. No account, no cloud service, no telemetry.
 
-![A transaction in the debugger: its block, the opcodes, the variables by name, and the Solidity line that runs](docs/images/debugger.png)
+![A transaction in the debugger: its block, the Solidity line that runs, and the variables by name](docs/images/debugger.png)
 
 | Workspace | What it is for |
 |---|---|

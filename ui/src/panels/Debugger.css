@@ -1,12 +1,15 @@
 .dbg { container-type: inline-size; outline-offset: -2px; }
 .dbg-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 5px 10px; border-bottom: 1px solid var(--line); flex: none; }
+.dbg-outcome { min-width: 0; overflow-wrap: anywhere; } .dbg-outcome .badge { margin-right: 6px; }
 .dbg-return { max-width: 26ch; }
+/* What else one could debug is at hand where there is room, and else below. */
+.dbg-others { display: contents; } .dbg-others-below:not(.always) { display: none; }
 .dbg-link { color: var(--blue-text); } .dbg-link:hover { text-decoration: underline; }
 .dbg-speed { width: 76px; } .dbg-speed .input, .dbg-jump .input { height: 24px; padding: 0 4px; font-size: 12px; }
 .dbg-jump { display: inline-flex; gap: 2px; align-items: center; } .dbg-jump .input { width: 112px; }
 .dbg-pair { display: inline-flex; } .dbg-pair .btn:first-child { border-radius: 5px 0 0 5px; border-right: 0; } .dbg-pair .btn:last-child { border-radius: 0 5px 5px 0; }
 .dbg-scrub { display: flex; align-items: center; gap: 10px; flex: 1 1 220px; }
-.dbg-explain { padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--bg); flex: none; overflow-wrap: anywhere; min-height: 32px; }
+.dbg-explain:not(.visually-hidden) { padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--bg); flex: none; overflow-wrap: anywhere; min-height: 32px; }
 .dbg-banner { padding: 8px 10px; flex: none; }
 .dbg-delta { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 7px 12px; border-bottom: 1px solid var(--line); background: var(--raised); }
 .pad > .dbg-delta { border-radius: 6px; }
@@ -16,8 +19,8 @@
 .dbg-state { display: grid; grid-template-rows: minmax(0, 2fr) minmax(0, 3fr); border-inline: 1px solid var(--line); }
 .dbg-state > * { min-height: 0; min-width: 0; }
 .dbg-state > * + * { border-top: 1px solid var(--line); }
-/* Line by line, variables come before the stack. */
-.by-line .dbg-state { grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); } .by-line .dbg-state > :last-child { order: -1; border-top: 0; } .by-line .dbg-state > :first-child { border-top: 1px solid var(--line); }
+/* Line by line, the source comes first: 120 characters of it in a window of the usual size, and never less than 80 beside the rest. */
+.dbg-main.by-line { height: max(200px, 100%); grid-template-columns: minmax(0, 1fr) clamp(280px, 28%, 440px); } .by-line .dbg-state { grid-template-rows: minmax(0, 1fr); border-right: 0; }
 /* So that the source of a debugger in half a window is not taller than what one sees of it. */
 .dbg-scroll { container-type: size; }
 .dbg-below { padding: 14px; display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
@@ -25,16 +28,16 @@
 .dbg-gas > .section + .section { border-top: 0; padding-top: 0; }
 .dbg-hint { font-size: 11.5px; }
 
-@container (max-width: 960px) {
+@container (max-width: 980px) {
+  .dbg-others { display: none; } .dbg-others-below:not(.always) { display: grid; }
   .dbg-main { height: auto; grid-template: 460px 340px / minmax(200px, 260px) minmax(0, 1fr); }
   .dbg-state { border-right: 0; }
   .dbg-src { grid-column: 1 / -1; border-top: 1px solid var(--line); }
-  /* Line by line, the source is what one looks at. */
-  .dbg-main.by-line { grid-template-rows: clamp(160px, 100cqh, 340px) 460px; } .by-line .dbg-src { order: -1; border-top: 0; border-bottom: 1px solid var(--line); }
+  /* Above the rest it has the whole width. Both are in sight, and where there is no height for that, the source is. */
+  .dbg-main.by-line { height: auto; grid-template: max(160px, 60cqh, min(100cqh, 252px)) max(168px, 40cqh) / minmax(0, 1fr); } .by-line .dbg-src { border-top: 0; } .by-line .dbg-state { border: 0; border-top: 1px solid var(--line); }
 }
 @container (max-width: 520px) {
-  .dbg-main { grid-template: 280px 460px 320px / minmax(0, 1fr); }
-  .dbg-main.by-line { grid-template-rows: clamp(160px, 100cqh, 320px) 280px 460px; }
+  .dbg-main:not(.by-line) { grid-template: 280px 460px 320px / minmax(0, 1fr); }
   .dbg-state { border: 0; border-top: 1px solid var(--line); }
 }
 
@@ -51,7 +54,7 @@ button.dbg-op:hover { background: var(--hover); }
 .dbg-c-stack { color: var(--muted); } .dbg-c-compute { color: var(--text); } .dbg-c-env { color: var(--blue-text); } .dbg-c-log { color: var(--good-text); }
 
 .dbg-pane > header { display: flex; justify-content: space-between; align-items: center; padding: 0 4px 0 10px; border-bottom: 1px solid var(--line); flex: none; }
-.dbg-pane .tabs button { padding: 4px 8px; font-size: 12px; }
+.dbg-pane .tabs button { padding: 4px 8px; font-size: 12px; } .dbg-pane > .tabs { flex-wrap: wrap; }
 .dbg-pane > header .tabs { border: 0; }
 .dbg-none, .dbg-sub { color: var(--muted); padding: 8px 10px; }
 .dbg-item { display: flex; gap: 8px; align-items: baseline; padding: 2px 10px; border-bottom: 1px solid var(--line); }
@@ -76,8 +79,9 @@ button.dbg-op:hover { background: var(--hover); }
 .dbg-type { font: 10.5px var(--mono); color: var(--blue-text); } .dbg-target { font: 12px var(--mono); overflow-wrap: anywhere; min-width: 0; } .dbg-value { color: var(--yellow-text); }
 .dbg-frames .badge { white-space: normal; }
 
-.dbg-vars { padding-bottom: 8px; } .dbg-vars h4 { margin: 0; padding: 8px 10px 3px; font-size: 12px; font-weight: 500; color: var(--muted); } .dbg-vars .dbg-none, .dbg-vars .dbg-sub { padding-block: 3px; } .dbg-vars .dbg-sub { overflow-wrap: anywhere; }
+.dbg-vars { padding-bottom: 8px; container-type: inline-size; } .dbg-vars h4 { margin: 0; padding: 8px 10px 3px; font-size: 12px; font-weight: 500; color: var(--muted); } .dbg-vars .dbg-none, .dbg-vars .dbg-sub { padding-block: 3px; } .dbg-vars .dbg-sub { overflow-wrap: anywhere; }
 .dbg-vars td { vertical-align: top; padding: 3px 10px; font: 12px var(--mono); overflow-wrap: anywhere; } .dbg-vars td:first-child { width: 42%; } .dbg-vars td b { font-weight: 500; } .dbg-vars td small { display: block; color: var(--muted); font-size: 11px; }
+@container (min-width: 560px) { .dbg-vars td small { display: inline; margin-left: 8px; } }
 .dbg-vars td code { display: block; max-height: 130px; overflow: auto; }
 .dbg-vars code { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; } .dbg-vars tr.changed { background: rgb(231 102 36 / .25); }
 .dbg-lookup { display: flex; gap: 6px; padding: 8px 10px 4px; } .dbg-lookup .input { height: 24px; font: 12px var(--mono); }
