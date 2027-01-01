@@ -501,7 +501,7 @@ A linter knows patterns, so an empty list does not mean a contract is safe. Logi
 
 Decisions are kept in the project's audit, so they are still there after the next scan. A decision belongs to the code it was made about. It goes along when that code moves up or down in the file, and does not pass to another finding of the same kind. When the function around it has changed, you are asked again: *Still not a flaw* confirms it for the code as it is now. A change elsewhere, such as in a modifier or in a function that it calls, is not noticed.
 
-**Slither** joins in if you have installed it. What both tools report at one place is one entry that names both. Running it executes the project's build, so only do that with code you trust.
+**Slither** joins in if you have installed it. What both tools report at one place is one entry that names both. Running it executes the project's build, so only do that with code you trust. Of a project's `slither.config.json`, only what limits the findings counts here. Its other settings could name programs to run and files to write.
 
 **Exploit demonstrations** run reentrancy, `tx.origin` phishing and oracle manipulation against a flawed contract and its fix, with real transactions and only on a node this app started. Open the transactions to follow the calls. The contracts are in the *Security lab* sample.
 

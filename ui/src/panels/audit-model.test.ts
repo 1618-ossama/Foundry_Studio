@@ -324,7 +324,11 @@ describe('the report', () => {
     const built = { ...since(kept, texts, []), storage: [{ contract: 'A', what: '`n` is gone from slot 0', danger: true }], callable: [{ contract: 'A', line: 'function f()', fate: 'gone' as const }] }
     const proven = issue({ status: 'fixed', anchor: places(before).anchor(3), proof: { path: 'test/P.t.sol', contract: 'P', test: 'test_P', shows: 'passes', before: { reproduced: true, at: 0, sources: {} }, last: { reproduced: false, at: 86_400_000, sources: {} } } })
     const a = { ...create('x', 0), commit: 'abc`1', scope: ['src/A.sol:A'], issues: [proven], read: { 'src/A.sol:A.f()': of('A.f()'), 'src/A.sol:A.g()': of('A.g()') } }
-    expect(progress(a, texts)).toEqual({ all: 3, read: 1, changed: 1, unread: 1 })
+    expect(progress(a, texts)).toEqual({ all: 3, read: 1, changed: 1, unread: 1, unfound: [] })
+    // One that nobody can look for is not passed over.
+    const more = { ...a, scope: [...a.scope, '../shared/B.sol:B', 'src/A.sol:Gone'] }
+    expect(progress(more, texts)).toMatchObject({ all: 3, unfound: ['../shared/B.sol:B', 'src/A.sol:Gone'] })
+    expect(gaps(more, { texts }).join()).toContain('not in the sources of this project: ../shared/B.sol:B, src/A.sol:Gone.')
     expect(progress({ ...a, read: {} }, texts)).toBeUndefined()
     const text = markdown(a, { sources: {}, tools: [], now: 0, texts, since: built })
     expect(text).toContain('Version under review: `` abc`1 ``.')

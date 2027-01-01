@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Meter } from '../components/charts'
 import { Badge, Button, Check, Empty, ErrorBox, Note, Section, Stat, Stats } from '../components/ui'
 import { int } from '../lib/format'
-import { keyOf, reading, type Piece } from './audit-changes'
+import { keyOf, reading, unfound, type Piece } from './audit-changes'
 import { open, readState, strayed, unanswered, type Remark } from './audit-model'
 import { inline, Place, Text, useVersions } from './audit-parts'
 import { confirmRemark, markRead, patchRemark, promote, removeRemark, useAudit } from './audit-state'
@@ -13,6 +13,7 @@ export function Reading() {
   const { scope, read, remarks } = audit!
   const [left, setLeft] = useState(false)
   const groups = useMemo(() => reading(scope, texts ?? {}), [scope, texts])
+  const missing = useMemo(() => (texts ? unfound(scope, texts) : []), [scope, texts])
   const entries = useMemo(() => new Map(surface?.flatMap((c) => c.entries.map((e) => [`${c.name} ${e.file}:${e.line}`, e] as const))), [surface])
   const state = (p: Piece) => readState(read, keyOf(p), p.of)
   const mark = (pieces: Piece[], yes: boolean) => markRead(pieces.map((p) => ({ key: keyOf(p), of: p.of })), yes)
@@ -34,6 +35,7 @@ export function Reading() {
         {!remarks.length && <p className="muted">None yet.</p>}
       </Section>
       <Section title="What to read" actions={<Check checked={left} onValue={setLeft}>Only what is left</Check>}>
+        {missing.length > 0 && <Note tone="warning">Not in the sources of this project, so not counted here: {missing.join(', ')}.</Note>}
         {groups.map((g) => {
           const shown = left ? g.pieces.filter((p) => state(p) !== 'read') : g.pieces, n = g.pieces.filter((p) => state(p) === 'read').length
           return (

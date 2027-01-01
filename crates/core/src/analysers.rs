@@ -67,22 +67,31 @@ impl Studio {
             ("FOUNDRY_BUILD_INFO_PATH", place("out/build-info")),
             ("FOUNDRY_CACHE_PATH", place("cache")),
         ];
-        let run = |more: &[String]| -> Result<Vec<Finding>> {
-            let report = scratch.join(format!("report-{}.json", more.len()));
+        let set = settings(&root);
+        let run = |given: Option<&Value>, more: &[&str]| -> Result<Vec<Finding>> {
+            let name_of = |what: &str| scratch.join(format!("{what}-{}.json", more.len()));
+            let report = name_of("report");
             let out = report.to_string_lossy().into_owned();
-            // It would otherwise start with `forge clean`, and report findings through its exit code.
+            // It would otherwise start with `forge clean`, and report findings through its exit code. Left to choose how
+            // to build, it may take another program than Forge.
             let args = [".", "--json", &out, "--skip-clean", "--exclude-dependencies", "--fail-none"];
-            let args = [args.map(String::from).as_slice(), more].concat();
+            let mut args = [&args[..], &["--compile-force-framework", "foundry"], more]
+                .concat()
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>();
+            if let Some(given) = given {
+                let file = name_of("settings");
+                std::fs::write(&file, given.to_string())?;
+                args.extend(["--config-file".into(), file.to_string_lossy().into_owned()]);
+            }
             let o = self.run_bin(&bin, name, &args, &env, Some(&root), true)?;
             let text = std::fs::read_to_string(&report).ok();
             parse_slither(&text.and_then(|t| serde_json::from_str(&t).ok()).ok_or_else(|| no_report(&o))?)
         };
-        let found = run(&[]).and_then(|wanted| {
-            let Some(settings) = silencing(&root) else { return Ok(wanted) };
-            let file = scratch.join("settings.json");
-            std::fs::write(&file, settings.to_string())?;
-            let more = ["--show-ignored-findings", "--config-file", &file.to_string_lossy()].map(String::from);
-            let mut all = run(&more)?;
+        let found = run(set.as_ref(), &[]).and_then(|wanted| {
+            let Some(rest) = silencing(&root, set.as_ref()) else { return Ok(wanted) };
+            let mut all = run(Some(&rest), &["--show-ignored-findings"])?;
             let marks = silenced(&all, &wanted, |f| (f.id.clone(), f.file.clone(), f.line, f.message.clone()));
             all.iter_mut().zip(marks).for_each(|(f, silenced)| f.silenced = silenced);
             Ok(all)
@@ -92,23 +101,43 @@ impl Studio {
     }
 }
 
+/// Settings by which a project says what Slither is to report.
+const LIMITS: [&str; 10] = [
+    "detectors_to_run",
+    "detectors_to_exclude",
+    "detectors_to_include",
+    "exclude_informational",
+    "exclude_optimization",
+    "exclude_low",
+    "exclude_medium",
+    "exclude_high",
+    "filter_paths",
+    "include_paths",
+];
+/// Others that it may have here. Of all the rest some name a program that Slither would run instead of Forge, or a
+/// file that it would write, and whoever trusts the project was not told of that.
+const HARMLESS: [&str; 5] =
+    ["exclude_dependencies", "triage_database", "sarif_triage", "foundry_compile_all", "warn_unused_ignores"];
+
+/// What the project has set for Slither, as far as it is heeded. Nothing if it has no such file.
+fn settings(root: &Path) -> Option<Value> {
+    let file = ["slither.config.json", "slither.conf.json"].map(|f| root.join(f)).into_iter().find(|f| f.exists())?;
+    let mut all = read_json(&file).unwrap_or_default();
+    let keep = |key: &String| LIMITS.contains(&key.as_str()) || HARMLESS.contains(&key.as_str());
+    Some(match all.as_object_mut() {
+        Some(set) => {
+            set.retain(|key, _| keep(key));
+            all
+        }
+        None => json!({}),
+    })
+}
+
 /// If the project keeps Slither from reporting something, its settings without that.
-fn silencing(root: &Path) -> Option<Value> {
-    const KEYS: [&str; 10] = [
-        "detectors_to_run",
-        "detectors_to_exclude",
-        "detectors_to_include",
-        "exclude_informational",
-        "exclude_optimization",
-        "exclude_low",
-        "exclude_medium",
-        "exclude_high",
-        "filter_paths",
-        "include_paths",
-    ];
-    let mut settings = ["slither.config.json", "slither.conf.json"].iter().find_map(|f| read_json(&root.join(f)));
-    let set = settings.as_mut().and_then(Value::as_object_mut);
-    let limited = set.is_some_and(|s| KEYS.iter().filter(|k| s.remove(**k).is_some()).count() > 0);
+fn silencing(root: &Path, set: Option<&Value>) -> Option<Value> {
+    let mut settings = set.cloned();
+    let rest = settings.as_mut().and_then(Value::as_object_mut);
+    let limited = rest.is_some_and(|s| LIMITS.iter().filter(|k| s.remove(**k).is_some()).count() > 0);
     // What was set aside one by one is in these files.
     let triage = settings.as_ref().and_then(|s| s["triage_database"].as_str()).unwrap_or("slither.db.json");
     let aside = [triage, "export.sarif.sarifexplorer"].iter().any(|f| root.join(f).is_file());
@@ -213,6 +242,26 @@ fn parse_slither(report: &Value) -> Result<Vec<Finding>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Slither reads far more from there, and runs what some of it names.
+    #[test]
+    fn a_project_cannot_have_slither_run_its_programs() {
+        let dir = tempfile::tempdir().unwrap();
+        let set = |text: &str| {
+            std::fs::write(dir.path().join("slither.config.json"), text).unwrap();
+            settings(dir.path()).unwrap()
+        };
+        assert_eq!(settings(dir.path()), None);
+        let all = r#"{ "compile_custom_build": "./x", "solc": "./x", "compile_force_framework": "hardhat", "json": "/x", "zip": "/x",
+            "filter_paths": "lib", "triage_database": "t.json" }"#;
+        assert_eq!(set(all), json!({ "filter_paths": "lib", "triage_database": "t.json" }));
+        assert_eq!(silencing(dir.path(), Some(&set(all))), Some(json!({ "triage_database": "t.json" })));
+        // One that is not understood is not handed on, either.
+        for text in ["{ broken", "[1]", ""] {
+            assert_eq!(set(text), json!({}), "{text}");
+        }
+        assert_eq!(silencing(dir.path(), Some(&json!({}))), None);
+    }
 
     #[test]
     fn headlines_lose_their_positions() {

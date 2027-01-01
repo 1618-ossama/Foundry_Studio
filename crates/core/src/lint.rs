@@ -42,11 +42,13 @@ impl Sources {
                 if !e.file_name().to_string_lossy().starts_with('.') {
                     self.add(root, &path, left);
                 }
+            } else if !kind.is_file() {
+                // Reading a pipe would wait for ever.
             } else if path.extension().is_some_and(|x| x == "sol") {
                 if let Ok(text) = std::fs::read_to_string(e.path()) {
                     self.files.push((path, text));
                 }
-            } else if top && kind.is_file() {
+            } else if top {
                 self.beside.push(path);
             }
         }

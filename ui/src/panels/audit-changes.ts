@@ -24,9 +24,11 @@ export function parseKept(text: string): Kept {
   let d: any
   try { d = JSON.parse(text) } catch { bad() }
   const texts = (x: unknown): x is string[] => Array.isArray(x) && x.every((s) => typeof s === 'string')
+  // These get into the report as code, which nothing in them may end.
+  const plain = (x: unknown): x is string[] => texts(x) && x.every((s) => /^[^`\p{Cc}]{1,2000}$/u.test(s))
   const object = (x: any) => !!x && typeof x === 'object' && !Array.isArray(x)
   if (!object(d) || d.version !== 1 || typeof d.label !== 'string' || !Number.isFinite(d.at) || !object(d.files) || !object(d.contracts) || !texts(Object.values(d.files))) bad()
-  for (const c of Object.values<any>(d.contracts)) if (!object(c) || !texts(c.interface) || !Array.isArray(c.storage) || !c.storage.every((v: any) => object(v) && texts([v.name, v.slot, v.type]) && Number.isInteger(v.offset))) bad()
+  for (const c of Object.values<any>(d.contracts)) if (!object(c) || !plain(c.interface) || !Array.isArray(c.storage) || !c.storage.every((v: any) => object(v) && plain([v.name, v.slot, v.type]) && Number.isInteger(v.offset))) bad()
   return { version: 1, at: d.at, label: d.label.slice(0, 200), files: d.files, contracts: d.contracts }
 }
 
@@ -63,6 +65,9 @@ export function piecesOf(file: string, text: string): Piece[] {
   return all.map((u) => ({ ...u, file }))
 }
 const pieces = (files: Record<string, string>): Piece[] => Object.entries(files).flatMap(([file, text]) => piecesOf(file, text))
+
+/** Contracts in scope that are not in these files, such as one from outside of the project. Nothing can be said of them. */
+export const unfound = (scope: string[], files: Record<string, string>) => scope.filter((id) => !reading([id], files).some((g) => g.name))
 
 /** What is to be read of a file: not its imports, and nothing that does not run. */
 export const toRead = (file: string, text: string) => piecesOf(file, text).filter((p) => p.id && p.kind !== 'interface')

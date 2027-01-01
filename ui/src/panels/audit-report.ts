@@ -1,5 +1,5 @@
 // The report: Markdown first, and the same text as a page that needs nothing else.
-import { about, keyOf, named, reading, type Since } from './audit-changes'
+import { about, keyOf, named, reading, unfound, type Since } from './audit-changes'
 import { bySeverity, CHECKLIST, inScopeHashes, mismatch, outdated, readState, SEVERITIES, severity, strayed, unanswered, type Audit, type Issue, type Placed } from './audit-model'
 
 export interface Context { sources: Record<string, string>; tools: string[]; /** Milliseconds. */ now: number; /** The code of each proof's file, or null where it cannot be read. */ proofs?: Record<string, string | null>; /** Where the code of each finding is now. */ places?: Record<string, Placed>; /** The sources, as far as they have been read. */ texts?: Record<string, string>; since?: Since }
@@ -71,7 +71,7 @@ function proofLine(i: Issue, sources: Record<string, string>): string {
 export function progress(a: Audit, texts?: Record<string, string>) {
   if (!texts || !Object.keys(a.read).length) return
   const all = reading(a.scope, texts).flatMap((g) => g.pieces), is = (s: string) => all.filter((p) => readState(a.read, keyOf(p), p.of) === s).length
-  return { all: all.length, read: is('read'), changed: is('changed'), unread: is('unread') }
+  return { all: all.length, read: is('read'), changed: is('changed'), unread: is('unread'), unfound: unfound(a.scope, texts) }
 }
 
 /** What still keeps the report from being complete. `undecided` are things that scanners report, `changed` those set aside before their code changed. */
@@ -89,6 +89,7 @@ export function gaps(a: Audit, { sources, places = {}, undecided = 0, changed = 
     old > 0 && `${old} note${old === 1 ? ' or question is' : 's and questions are'} about code that has changed since. Under Reading, look whether ${old === 1 ? 'it' : 'they'} still hold${old === 1 ? 's' : ''}.`,
     !!reads && reads.changed > 0 && `${reads.changed} of ${reads.all} functions and declarations in scope have changed since you read them.`,
     !!reads && reads.unread > 0 && `${reads.unread} of ${reads.all} functions and declarations in scope are not marked as read.`,
+    !!reads?.unfound.length && `Nothing can be said about whether these contracts in scope were read, as they are not in the sources of this project: ${reads.unfound.join(', ')}.`,
     alone > 0 && `${alone} function${alone === 1 ? '' : 's'} or declaration${alone === 1 ? ' is' : 's are'} new or changed since ${since!.label || 'the version you keep'}, and no finding is about ${alone === 1 ? 'it' : 'them'}. Changes lists ${alone === 1 ? 'it' : 'them'}.`,
     todo > 0 && `${todo} of ${CHECKLIST.length} checklist topics are not checked.`,
     ...real.filter((i) => !i.title.trim() || !i.description.trim()).map((i) => `${i.id} has no ${i.title.trim() ? 'description' : 'title'}.`),
@@ -153,7 +154,7 @@ export function markdown(a: Audit, { sources, tools, now, proofs = {}, places = 
     ]) : ['None.']),
     ...fixes(a, real, since),
     '## What was checked',
-    ...(reads ? [`${reads.read} of ${reads.all} functions, modifiers and declarations of the contracts in scope were read line by line in this version.`] : []),
+    ...(reads ? [`${reads.read} of ${reads.all} functions, modifiers and declarations of the contracts in scope were read line by line in this version.${reads.unfound.length ? ` Not counted, as they are not in the sources of this project: ${reads.unfound.map(inCode).join(', ')}.` : ''}`] : []),
     ['| Topic | Result | Notes |', '|---|---|---|', ...CHECKLIST.map((c) => { const x = a.checklist[c.id]; return `| ${c.title} | ${ANSWER[x?.answer ?? 'todo']} | ${cell(x?.note ?? '')} |` })].join('\n'),
     ...(tools.length ? ['## Tools', tools.map((t) => `- ${t}`).join('\n')] : []),
     '## Limits of this review',

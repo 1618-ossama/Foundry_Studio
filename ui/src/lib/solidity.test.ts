@@ -157,3 +157,20 @@ describe('places that are found again', () => {
     expect(places(VAULT.replace('pure returns', 'pure  returns')).find(of)).toMatchObject({ same: true })
   })
 })
+
+it('takes no longer than the text is long, whatever is in it', () => {
+  const n = 100_000, started = performance.now()
+  for (const text of ['\\"'.repeat(n), `${'\\"'.repeat(n)}\\`, 'function f( '.repeat(n), '{'.repeat(n) + '}'.repeat(n), 'function f() external { a; }\n'.repeat(n / 5), "'".repeat(n), '/*'.repeat(n)]) {
+    const contract = `contract A {\n${text}\n}`
+    declared(contract)
+    units(contract)
+    places(contract).anchor(2)
+  }
+  // What grows with the square of the length takes minutes.
+  expect(performance.now() - started).toBeLessThan(15_000)
+}, 60_000)
+it('takes a string without an end to the end of its line', () => {
+  const text = 'contract A {\n  string a = "}{;\n  uint256 b;\n  function f() external { c = \'}\\\n; }\n  uint256 d;\n}'
+  expect(declared(text)[0].state).toEqual(['a', 'd'])
+  expect(outline(text)[0]).toMatchObject({ line: 1, endLine: 7, blocks: [{ name: 'f()', line: 4, endLine: 5 }] })
+})

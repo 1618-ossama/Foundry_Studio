@@ -6,7 +6,7 @@
 
 use crate::artifacts::{artifacts_of, is_dependency, number, read_json};
 use crate::process::{command, spawn_tied};
-use crate::{Result, Studio};
+use crate::{Result, Studio, StudioError};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -69,6 +69,22 @@ struct Parsed {
     ast: Option<Value>,
 }
 
+/// Runs something where there is room to go down a tree of any depth. An expression of a thousand parts is as many levels
+/// deep, and so is a chain of as many `else if`. The compiler itself gives up not far beyond that.
+pub(crate) fn with_room<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|s| {
+        let thread = std::thread::Builder::new().stack_size(512 << 20).spawn_scoped(s, f).expect("a thread");
+        thread.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
+    })
+}
+
+/// Reads a tree, which may have more levels than are usually allowed.
+fn read_deep<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> serde_json::Result<T> {
+    let mut json = serde_json::Deserializer::from_slice(bytes);
+    json.disable_recursion_limit();
+    T::deserialize(&mut json)
+}
+
 /// Gives the compiler its input, and reads what it says about it.
 fn compile(solc: &Path, root: &Path, input: &Value) -> Result<Answer> {
     let mut cmd = command(solc);
@@ -80,7 +96,7 @@ fn compile(solc: &Path, root: &Path, input: &Value) -> Result<Answer> {
     let writing = std::thread::spawn(move || stdin.write_all(text.as_bytes()));
     let o = child.wait_with_output()?;
     let _ = writing.join();
-    Ok(serde_json::from_slice(&o.stdout)?)
+    Ok(read_deep(&o.stdout)?)
 }
 
 impl Studio {
@@ -191,17 +207,23 @@ impl Studio {
                 trees.files.push(files.collect());
                 trees.files.len() - 1
             });
-            let leaf = std::fs::read(to.out.join(a.path)).ok().and_then(|t| serde_json::from_slice::<Leaf>(&t).ok());
-            if let Some(Leaf { ast }) = leaf {
-                trees.all.push(Tree { source: a.source.into(), run, ast });
-            }
+            let leaf = std::fs::read(to.out.join(a.path)).ok().and_then(|t| read_deep::<Leaf>(&t).ok());
+            let Leaf { ast } = leaf.ok_or_else(|| StudioError::Tool {
+                message: format!("The syntax tree of {} cannot be read", a.source),
+                detail: "Build the project, then try again. Without this file the answer would be incomplete.".into(),
+            })?;
+            trees.all.push(Tree { source: a.source.into(), run, ast });
         }
         Ok(trees)
     }
 
     pub(crate) fn contracts_graph(&self, p: Diagram) -> Result<Value> {
         let test = is_test(&self.known_config());
-        Ok(graph(&self.trees(|s| p.tests || !test(s))?.all))
+        let root = self.project_root()?;
+        with_room(|| {
+            let _held = crate::project::hold(root);
+            Ok(graph(&self.trees(|s| p.tests || !test(s))?.all))
+        })
     }
 }
 

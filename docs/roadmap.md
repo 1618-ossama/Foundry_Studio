@@ -2,13 +2,13 @@
 
 Everything to learn is an independent experiment, in any order, or a challenge that the app checks by running it. Results come from real tools; whatever is a model says so.
 
-What has been done is in the [changelog](../CHANGELOG.md). Version 0.1.0 of December 2026 was the first public one.
+What has been done is in the [changelog](../CHANGELOG.md). Version 0.1.0 of December 2026 was the first public one, and 0.2.0 followed in January 2027.
 
 What comes next follows what people complain about, from beginners to auditors: in the [Solidity developer survey](https://www.soliditylang.org/blog/2026/04/15/solidity-developer-survey-2025-results/), in [ten years of questions on Ethereum Stack Exchange](https://arxiv.org/abs/2610.30829), in [a study of people who use fuzzers](https://arxiv.org/abs/2506.07389), and in the open issues of the tools themselves, all read in December 2026. Where a complaint could hold for this app, too, it was tried in the app. The steps come in this order.
 
 ## Version 0.2.0: right answers, without waiting
 
-It should be out before 26 January 2027, when the Glamsterdam upgrade reaches Ethereum's main network.
+Released in January 2027, before the Glamsterdam upgrade reaches Ethereum's main network on the 26th.
 
 ### 1. No false comfort: done
 
@@ -30,7 +30,7 @@ The source comes first, any panel can fill its workspace, and *Variables* works 
 
 Notes, questions and marks for what you have read go along with the code. After a change, the audit lists function by function what is different, runs all proofs again, and the report says what the fixes did. The [changelog](../CHANGELOG.md) has the details.
 
-With these five, and five repairs in *Audit* and *Security* after a trial with a real protocol, 0.2.0 is complete.
+With these five, and five repairs in *Audit* and *Security* after a trial with a real protocol, 0.2.0 was complete.
 
 ## Version 0.3.0: who holds the keys
 

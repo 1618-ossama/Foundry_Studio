@@ -2,7 +2,7 @@
 
 What has changed for users. What comes next is in the [roadmap](docs/roadmap.md).
 
-## Not released yet
+## 0.2.0 (2027-01-01)
 
 ### Speed
 
@@ -48,6 +48,9 @@ The upgrade begins on Ethereum's main network on 26 January 2027, and has begun 
 ### Right answers
 
 - **No outside service is asked about your contracts.** To read the variables of a transaction on a public network or a fork of one, 0.1.0 let Foundry look up every contract that is not in the project at sourcify.dev. So that service could see which addresses you were looking at, although the app says that it uses the network for other things only. This lookup is switched off now.
+- **A project cannot have Slither run its programs.** Its `slither.config.json` can name a command to run before the analysis, or a compiler of its own. Slither ran it, and the question whether you trust the project did not mention it. Now only the settings that limit the findings are used. This concerns 0.1.0 if Slither is installed.
+- Code that is nested very deeply, such as 120 `else if` in a row, no longer ends a build, *Audit* or *Architecture* with "recursion limit exceeded".
+- A source file made to slow the app down no longer does.
 - **The attack surface knows helpers.** A function that is guarded by `require(_isAuthorized(onBehalf))`, or by another helper that answers yes or no, was shown as open to *Anyone*. Now the app reads the helper and names what it looks at. A helper that only keeps some accounts out no longer counts as a guard.
 - **The attack surface names what a function relies on**, such as a price oracle. Calls that only read were left out without a word.
 - **A project cannot hide findings any more.** Its settings and comments can keep `forge lint` and Slither from reporting something, and the app showed what was left as if it were everything. *Security* now lists what was silenced in a tab of its own, and the audit and its report say how much that is.

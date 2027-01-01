@@ -1421,6 +1421,15 @@ fn slither_reports_the_flaws_of_the_security_lab() {
         ]
     );
 
+    // It would run a program that the settings name, and trusting this project did not say so.
+    let (program, ran) = (dir.path().join("program"), dir.path().join("ran"));
+    std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
+    std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::write(p.join("slither.config.json"), json!({ "compile_custom_build": program, "solc": program }).to_string())
+        .unwrap();
+    let third = s.call("analysers.run", json!({ "tool": "slither" })).unwrap();
+    assert!(!ran.exists() && third.as_array().unwrap().len() == found.as_array().unwrap().len());
+
     s.call("project.write", json!({ "path": "src/Bad.sol", "content": "contract { nope" })).unwrap();
     let e = s.call("analysers.run", json!({ "tool": "slither" })).unwrap_err();
     assert!(e.to_string().starts_with("Slither could not analyse the project"), "{e}");
@@ -1994,6 +2003,26 @@ fn the_commit_under_review_is_known() {
         std::fs::write(dir.path().join(".git/worktrees/copy/HEAD"), head).unwrap();
         assert_eq!(commit(), Value::Null, "{what}");
     }
+}
+
+/// What reads trees gave up beyond 128 levels, and so does Forge. Then nothing at all was shown.
+#[test]
+fn a_deep_expression_can_be_read() {
+    let (s, _, dir) = studio();
+    open(&s, &dir, "starter");
+    let chain: Vec<String> = (0..300).map(|k| format!("if (x == {k}) total = {k};")).collect();
+    let deep = format!(
+        "// SPDX-License-Identifier: MIT\npragma solidity ^0.8.20;\ncontract Deep {{ uint256 public total; function pick(uint256 x) external {{ {} }} }}",
+        chain.join(" else ")
+    );
+    s.call("project.write", json!({ "path": "src/Deep.sol", "content": deep })).unwrap();
+    assert_eq!(s.call("forge.build", json!({})).unwrap()["ok"], true);
+    let v = s.call("audit.surface", Value::Null).unwrap();
+    let ids: Vec<_> = v.as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["src/Deep.sol:Deep", "src/Vault.sol:Vault"]);
+    assert_eq!(v[0]["entries"][0]["writes"][0]["name"], "total");
+    let graph = s.call("contracts.graph", json!({})).unwrap();
+    assert!(graph["nodes"].as_array().unwrap().iter().any(|n| n["id"] == "src/Deep.sol:Deep"));
 }
 
 /// Forge writes a contract down once for each compiler and each group of settings that needed it.

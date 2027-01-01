@@ -7,7 +7,7 @@
 //! storage writes are seen.
 
 use crate::artifacts::is_dependency;
-use crate::syntax::{is_test, Files, Trees};
+use crate::syntax::{is_test, with_room, Files, Trees};
 use crate::{Result, Studio};
 use serde_json::{json, Value};
 use std::cell::Cell;
@@ -868,6 +868,10 @@ impl Studio {
     pub(crate) fn audit_surface(&self) -> Result<Value> {
         // Helpers of tests are not to be audited.
         let test = is_test(&self.known_config());
-        Ok(json!(surface(&self.trees(|s| !test(s))?)))
+        let root = self.project_root()?;
+        with_room(|| {
+            let _held = crate::project::hold(root);
+            Ok(json!(surface(&self.trees(|s| !test(s))?)))
+        })
     }
 }

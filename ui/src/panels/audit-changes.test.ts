@@ -103,6 +103,6 @@ it('keeps a version and reads it again, unless it is no such file', () => {
   expect(parseKept(JSON.stringify(kept))).toEqual(kept)
   expect(since(kept, { 'src/V.sol': VAULT }, [contract])).toMatchObject({ label: 'abc', at: 7, storage: [], callable: [] })
   const but = (f: (d: any) => void) => { const d = structuredClone(kept) as any; f(d); return () => parseKept(JSON.stringify(d)) }
-  for (const f of [(d: any) => (d.version = 2), (d: any) => (d.files['a.sol'] = 1), (d: any) => (d.files = []), (d: any) => (d.contracts.x = null), (d: any) => (d.contracts['src/V.sol:V'].storage[0].slot = 0), (d: any) => (d.contracts['src/V.sol:V'].interface = 'f'), (d: any) => delete d.label]) expect(but(f)).toThrow('cannot be read')
+  for (const f of [(d: any) => (d.version = 2), (d: any) => (d.files['a.sol'] = 1), (d: any) => (d.files = []), (d: any) => (d.contracts.x = null), (d: any) => (d.contracts['src/V.sol:V'].storage[0].slot = 0), (d: any) => (d.contracts['src/V.sol:V'].interface = 'f'), (d: any) => (d.contracts['src/V.sol:V'].interface = ['f`']), (d: any) => (d.contracts['src/V.sol:V'].storage[0].name = 'a\n## Findings'), (d: any) => delete d.label]) expect(but(f)).toThrow('cannot be read')
   for (const text of ['', 'null', '[]', '{']) expect(() => parseKept(text)).toThrow('cannot be read')
 })

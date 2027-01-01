@@ -2,9 +2,12 @@
 import { sha256 } from '@noble/hashes/sha2'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils'
 
-/** With comments, and strings unless they are to stay, as spaces: what is in them is not code. */
-const blank = (text: string, keepStrings = false) =>
-  text.replace(/\/\/[^\n]*|\/\*[\s\S]*?(\*\/|$)|"(\\.|[^"\\\n])*"|'(\\.|[^'\\\n])*'/g, (m) => (keepStrings && m[0] !== '/' ? m : m.replace(/[^\n]/g, ' ')))
+/**
+ * With comments, and strings unless they are to stay, as spaces: what is in them is not code. A string without an end
+ * goes on to the end of its line. All of this file has to take time in proportion to the text, as anybody may have written it.
+ */
+export const blank = (text: string, keepStrings = false) =>
+  text.replace(/\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:[^"\\\n]|\\.)*\\?(?:"|(?=\n)|$)|'(?:[^'\\\n]|\\.)*\\?(?:'|(?=\n)|$)/g, (m) => (keepStrings && m[0] !== '/' ? m : m.replace(/[^\n]/g, ' ')))
 const tight = (s: string) => s.replace(/\s+/g, '')
 
 export interface Block {
@@ -47,16 +50,15 @@ export function outline(text: string): Block[] {
     while (high - low > 1) { const mid = (low + high) >> 1; if (starts[mid] <= at) low = mid; else high = mid }
     return low + 1
   }
-  /** Behind the bracket that closes the one at `open`. In a file that is being typed it may be missing. */
-  const behind = (open: number) => {
-    const pair = src[open] === '(' ? '()' : '{}'
-    let depth = 0
-    for (let i = open; i < src.length; i++) {
-      if (src[i] === pair[0]) depth++
-      else if (src[i] === pair[1] && --depth === 0) return i + 1
-    }
-    return src.length
+  const closes = new Map<number, number>(), round: number[] = [], curly: number[] = []
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i], list = c === '(' || c === ')' ? round : c === '{' || c === '}' ? curly : undefined
+    if (!list) continue
+    if (c === '(' || c === '{') list.push(i)
+    else if (list.length) closes.set(list.pop()!, i + 1)
   }
+  /** Behind the bracket that closes the one at `open`. In a file that is being typed it may be missing. */
+  const behind = (open: number) => closes.get(open) ?? src.length
   const read = (from: number, to: number): Block[] => {
     const item = /\b(?:(abstract\s+)?(contract|library|interface)\s+([A-Za-z_$][\w$]*)|(function|modifier)\s+([A-Za-z_$][\w$]*)|(constructor|receive|fallback)(?=\s*\())/g
     const out: Block[] = []
@@ -112,8 +114,14 @@ export function declared(text: string): Declared[] {
     let rest = '', at = c.body! + 1
     for (const b of c.blocks) { rest += `${src.slice(at, b.start)};`; at = b.end }
     rest += src.slice(at, c.end - 1)
-    while (/\{[^{}]*\}/.test(rest)) rest = rest.replace(/\{[^{}]*\}/g, ';')
-    const state = rest.split(';').flatMap((s) => {
+    // Without what is in braces, such as the members of a struct.
+    let plain = '', depth = 0
+    for (const c of rest) {
+      if (c === '{') plain += depth++ ? '' : ';'
+      else if (c === '}') depth = Math.max(0, depth - 1)
+      else if (!depth) plain += c
+    }
+    const state = plain.split(';').flatMap((s) => {
       // The name is the last word before a value, if there is one. `=>` is part of a type.
       const left = /^(?:[^=]|=>)*/.exec(s)![0].trim()
       return /^(using|event|error|struct|enum|type)\b/.test(left) ? [] : /[\s\])]([A-Za-z_$][\w$]*)$/.exec(left)?.[1] ?? []
@@ -162,8 +170,9 @@ export function units(text: string): Unit[] {
   const unit = (id: string, kind: Unit['kind'], b: Pick<Block, 'line' | 'endLine'>, parts: [number, number][]): Unit => {
     const of = (s: string) => parts.map(([from, to]) => s.slice(from, to)).join('')
     // So that the first line is as far in as the others.
-    const indent = /[ \t]*$/.exec(text.slice(0, parts[0][0]))![0]
-    return { id, kind, line: b.line, endLine: b.endLine, of: hashOf(tight(of(plain))), text: (indent + of(text)).replace(/\n[ \t]*(?=\n[ \t]*\n)/g, '').trimEnd() }
+    let from = parts[0][0]
+    while (' \t'.includes(text[from - 1] ?? '.')) from--
+    return { id, kind, line: b.line, endLine: b.endLine, of: hashOf(tight(of(plain))), text: (text.slice(from, parts[0][0]) + of(text)).replace(/\n[ \t]*(?=\n[ \t]*\n)/g, '').trimEnd() }
   }
   /** What is left between `from` and `to` without these blocks. */
   const between = (from: number, to: number, blocks: Block[]) => [...blocks.map((b, k): [number, number] => [k ? blocks[k - 1].end : from, b.start]), [blocks.at(-1)?.end ?? from, to] as [number, number]]
@@ -197,9 +206,15 @@ const LONGEST = 300
 /** Names places in a text by the code that is there, and finds them again in another version of it. */
 export function places(text: string) {
   const plain = blank(text, true), lines = plain.split('\n'), raw = text.split('\n'), blocks = outline(text)
-  const on = (list: Block[], n: number) => list.find((b) => n >= b.line && n <= b.endLine)
+  /** By line, the first of these blocks that it belongs to. They are in order. */
+  const byLine = (list: Block[]) => {
+    const at: (Block | undefined)[] = []
+    for (const b of list) for (let n = Math.max(b.line, at.length); n <= b.endLine; n++) at[n] = b
+    return at
+  }
+  const outers = byLine(blocks), inners = byLine(blocks.flatMap((b) => b.blocks))
   const where = lines.map((_, k) => {
-    const outer = on(blocks, k + 1), inner = outer && on(outer.blocks, k + 1)
+    const outer = outers[k + 1], inside = inners[k + 1], inner = outer && inside && inside.start >= outer.start && inside.end <= outer.end ? inside : undefined
     // What is said about a contract's first line is about the contract.
     return { in: [outer?.name, inner?.name].filter(Boolean).join('.'), block: inner ?? (outer && (outer.kind === 'function' || outer.line === k + 1) ? outer : undefined) }
   })

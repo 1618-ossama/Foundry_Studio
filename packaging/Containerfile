@@ -68,7 +68,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # The Ubuntu packages as the archive was at this time, so that the image can be built again. Move it on for
 # security updates of the libraries that ship (WebKitGTK above all): check before every release. "" takes
 # what the archive offers today. Only for x86-64: the snapshot of the arm64 archive has not been tried.
-ARG APT_SNAPSHOT=20261227T000000Z
+ARG APT_SNAPSHOT=20270101T180000Z
 # The snapshot is served over HTTPS only, and the base image has no certificates yet.
 COPY --from=fetch /etc/ssl/certs/ca-certificates.crt /tmp/snapshot-ca.crt
 RUN if [ -n "$APT_SNAPSHOT" ] && [ "$(uname -m)" = x86_64 ]; then \
