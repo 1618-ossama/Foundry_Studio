@@ -89,7 +89,7 @@ export function formOpts(form: Form): Record<string, unknown> {
 const randomSeed = () => `0x${[...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('')}`
 
 /** Forge jobs started by this panel that have not exited. */
-export const testJob = () => get().jobs.findLast((j) => j.tool === 'forge' && j.code === undefined && j.args.includes('test') && j.args.includes('-vvvv'))
+export const testJob = () => get().jobs.findLast((j) => j.tool === 'forge' && j.code === undefined && j.args.includes('test') && j.args.some((a) => /^-v+$/.test(a)))
 
 export async function cancel() {
   put({ stopping: true })
@@ -110,11 +110,11 @@ export async function run(label: string, overrides: Record<string, unknown> = {}
   put({ running: label, stopping: false, error: null })
   const started = performance.now()
   try {
-    const result = await forgeTest(opts)
+    const traces = Date.now(), result = await forgeTest({ ...opts, traces })
     if (get().project?.root !== root) return
     // The run may have compiled new code. Results of other compiler settings are not the project's build.
     if (!opts.evmVersion && !opts.optimizerRuns && !opts.viaIr) await loadContracts()
-    const entry: TestRun = { at: Date.now(), label, opts, ms: Math.round(performance.now() - started), result }
+    const entry: TestRun = { at: Date.now(), label, opts, ms: Math.round(performance.now() - started), result, traces }
     const last = get().runs.at(-1), before = last && allTests(parseResult(last.result))
     set((s) => ({ runs: [...s.runs.slice(-29).map((r) => ({ ...r, result: slim(r.result) })), entry] }))
     const tests = allTests(parseResult(result))

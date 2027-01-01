@@ -236,7 +236,7 @@ impl Studio {
                 "FOUNDRY_INVARIANT_CORPUS_DIR",
             ],
         };
-        let mut env = p.opts.env();
+        let mut env = [p.opts.env(), self.beside(&p.opts)?].concat();
         // Marks the job, so that it can be found again and stopped.
         env.push(("STUDIO_CAMPAIGN", "1".into()));
         env.push((timeout, p.seconds.to_string()));
@@ -267,6 +267,7 @@ impl Studio {
         }
         let (conditions, mut env) = opts.for_corpus()?;
         args.extend(conditions);
+        env.extend(self.beside(opts)?);
         env.extend(OUTPUTS_ENV.map(|(k, v)| (k, v.to_string())));
         self.forge(args, &env)
     }

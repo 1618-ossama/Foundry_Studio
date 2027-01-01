@@ -1,7 +1,7 @@
 // The notebook's pure logic: what goes into an experiment file and what comes out of one.
 import { pcToRange, type Edit } from '../lib/evm'
 import type { Contract } from '../types'
-import type { Build } from '../store'
+import type { Build } from '../lib/built'
 
 export const SUFFIX = '.experiment.json.gz'
 export interface Item { hash: `0x${string}`; note: string }

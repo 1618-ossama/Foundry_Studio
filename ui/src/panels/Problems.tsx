@@ -4,7 +4,7 @@ import { Badge, Button, cx, Empty, ErrorBox, Input, Tabs, Toolbar } from '../com
 import { clock, duration } from '../lib/format'
 import type { MessageKind } from '../lib/messages'
 import { drawn } from '../lib/tail'
-import { build, isHelper, openFile, openPanel, set, useBuild, useStore, type Diagnostic, type Job, type ProblemsTab } from '../store'
+import { build, isEarly, isHelper, openFile, openPanel, set, useBuild, useStore, type Diagnostic, type Job, type ProblemsTab } from '../store'
 import './Problems.css'
 
 export default function ProblemsPanel() {
@@ -136,7 +136,7 @@ const Status = ({ job }: { job: Job }) =>
 
 function Output() {
   const all = useStore((s) => s.jobs)
-  const jobs = all.filter((j) => !isHelper(j) || !!j.code)
+  const jobs = all.filter((j) => !isHelper(j) || (!!j.code && !isEarly(j)))
   const [picked, setPicked] = useState<number | null>(null)
   if (!jobs.length) return <Empty icon="terminal" title="No output yet"><p>Builds, tests and other Foundry runs are listed here as they happen.</p></Empty>
   // Without a choice, follow the newest run.

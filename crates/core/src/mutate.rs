@@ -25,7 +25,7 @@ impl Studio {
         if p.files.is_empty() || !p.files.iter().all(usable) {
             return Err(StudioError::BadRequest("Choose a source file of this project to mutate".into()));
         }
-        let records = self.forge_config()?["mutation_dir"].as_str().map(|d| root.join(d));
+        let records = self.known_config()["mutation_dir"].as_str().map(|d| root.join(d));
         // Every worker gets a copy of the project in the temporary directory, and forge leaves them
         // all there when it is cancelled. With a directory of our own they go whatever happens.
         let scratch = self.scratch_dir();

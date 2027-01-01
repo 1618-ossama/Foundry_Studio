@@ -6,11 +6,11 @@
 //! branches are taken as if all of them ran, in source order, and of assembly only the calls and
 //! storage writes are seen.
 
-use crate::artifacts::{is_dependency, Artifacts};
+use crate::artifacts::is_dependency;
+use crate::syntax::{is_test, Files, Trees};
 use crate::{Result, Studio};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
 
 /// AST nodes visited for one function. Real ones need a few thousand.
 const BUDGET: usize = 200_000;
@@ -18,12 +18,6 @@ const BUDGET: usize = 200_000;
 type Id = u64;
 /// Declarations by AST id, which is unique within one compiler run.
 type Index<'a> = HashMap<Id, &'a Value>;
-
-struct Unit<'a> {
-    build: &'a str,
-    source: &'a str,
-    ast: &'a Value,
-}
 
 fn kind(n: &Value) -> &str {
     n["nodeType"].as_str().unwrap_or("")
@@ -127,9 +121,6 @@ struct Walk<'a> {
 
 const UNNAMED: &str = "storage this view cannot name";
 const BY_ASSEMBLY: &str = "storage written in assembly";
-
-/// Path and text of a source file, by the index source ranges use.
-type Files = BTreeMap<u64, (String, String)>;
 
 impl<'a> Walk<'a> {
     /// The text of a node on one line, and where it is.
@@ -643,19 +634,15 @@ fn signature(f: &Value) -> String {
     format!("{name}({})", params.join(","))
 }
 
-/// `aside` are the folders of tests and scripts. Their helpers are not to be audited, and Forge rewrites
-/// them before compiling, so that they could not be quoted, either.
-fn surface(units: &[Unit], sources: &HashMap<&str, Files>, aside: &[PathBuf]) -> Vec<Value> {
-    let mut indexes: HashMap<&str, Index> = HashMap::new();
-    for u in units {
-        index(u.ast, indexes.entry(u.build).or_default());
+fn surface(trees: &Trees) -> Vec<Value> {
+    let mut indexes: Vec<Index> = trees.files.iter().map(|_| Index::new()).collect();
+    for t in &trees.all {
+        index(&t.ast, &mut indexes[t.run]);
     }
-    let empty = BTreeMap::new();
     let mut out = vec![];
-    let tests = |s: &str| s.ends_with(".t.sol") || s.ends_with(".s.sol") || aside.iter().any(|d| Path::new(s).starts_with(d));
-    for u in units.iter().filter(|u| !is_dependency(u.source) && !tests(u.source)) {
-        let (index, files) = (&indexes[u.build], sources.get(u.build).unwrap_or(&empty));
-        for c in list(u.ast, "nodes").iter().filter(|n| kind(n) == "ContractDefinition" && n["contractKind"] != "interface") {
+    for t in trees.all.iter().filter(|t| !is_dependency(&t.source)) {
+        let (index, files) = (&indexes[t.run], &trees.files[t.run]);
+        for c in list(&t.ast, "nodes").iter().filter(|n| kind(n) == "ContractDefinition" && n["contractKind"] != "interface") {
             let bases: Vec<Id> = list(c, "linearizedBaseContracts").iter().filter_map(Value::as_u64).collect();
             let mut seen = BTreeSet::new();
             let mut entries = vec![];
@@ -704,7 +691,7 @@ fn surface(units: &[Unit], sources: &HashMap<&str, Files>, aside: &[PathBuf]) ->
             };
             let line = probe.source(c).1 .1;
             out.push(json!({
-                "id": format!("{}:{}", u.source, text(c, "name")), "name": c["name"], "file": u.source, "line": line,
+                "id": format!("{}:{}", t.source, text(c, "name")), "name": c["name"], "file": t.source, "line": line,
                 "kind": if c["abstract"] == true { json!("abstract") } else { c["contractKind"].clone() },
                 "lines": lines(files, c), "entries": entries,
             }));
@@ -728,30 +715,8 @@ fn lines(files: &Files, c: &Value) -> usize {
 
 impl Studio {
     pub(crate) fn audit_surface(&self) -> Result<Value> {
-        let Artifacts { all, builds } = self.artifacts()?;
-        // Every contract of a file carries the AST of the whole file.
-        let mut seen = BTreeSet::new();
-        let units: Vec<Unit> = all
-            .iter()
-            .filter(|a| seen.insert((a.build.as_str(), a.source.as_str())))
-            .map(|a| Unit { build: &a.build, source: &a.source, ast: &a.json["ast"] })
-            .collect();
-        let sources: HashMap<&str, Files> = builds
-            .iter()
-            .map(|(build, info)| {
-                let files = info["files"].as_object().into_iter().flatten().filter_map(|(id, path)| {
-                    let path = path.as_str()?;
-                    let full = self.resolve(path).ok()?;
-                    let small = full.metadata().is_ok_and(|m| m.is_file() && m.len() < 4 << 20);
-                    Some((id.parse().ok()?, (path.to_string(), small.then(|| std::fs::read_to_string(full).ok()).flatten()?)))
-                });
-                (build.as_str(), files.collect())
-            })
-            .collect();
-        let cfg = self.forge_config().unwrap_or(Value::Null);
-        let folder = |k: &str| PathBuf::from(cfg[k].as_str().unwrap_or(k));
-        // Some projects keep tests and contracts in one folder.
-        let aside: Vec<PathBuf> = ["test", "script"].map(folder).into_iter().filter(|d| !folder("src").starts_with(d)).collect();
-        Ok(json!(surface(&units, &sources, &aside)))
+        // Helpers of tests are not to be audited.
+        let test = is_test(&self.known_config());
+        Ok(json!(surface(&self.trees(|s| !test(s))?)))
     }
 }

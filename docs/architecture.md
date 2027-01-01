@@ -32,7 +32,8 @@
 |---|---|
 | `lib`, `error`, `process`, `toolchain`, `store` | The one entry point, errors, child processes, finding the tools, small documents on disk |
 | `project`, `artifacts`, `lsp`, `pty` | Files, compiler output, the language server, terminals |
-| `forge`, `campaign`, `symbolic`, `mutate`, `debug`, `vars` | Building and every way of testing, opcode traces, and variables by name |
+| `forge`, `results`, `campaign`, `symbolic`, `mutate`, `debug`, `vars` | Building and every way of testing, opcode traces, and variables by name |
+| `aside`, `syntax` | Folders for runs that would spoil the project's build, and syntax trees from the compiler itself |
 | `fuzzers`, `medusa`, `echidna` | Fuzzers that are not part of Foundry, on a build that Forge made |
 | `anvil`, `networks`, `rpc`, `fork` | The node, extra chains, requests, and what goes wrong with a fork |
 | `trust`, `attached` | What needs the user's word: running a project, sending to a node the app did not start |
@@ -46,7 +47,12 @@
 These all caused real bugs, and each has a test.
 
 - **Source indices belong to one compiler run.** Incremental builds leave artifacts from several runs, whose indices overlap. `contracts.list` therefore returns `builds`, and each contract says which one it came from.
-- **Forge rewrites tests before compiling** (`new X()` goes through a helper), so AST offsets in test files do not match the file. `originalOffset` maps them back; compiler errors take their position from the formatted message, which forge corrects.
+- **Forge rewrites tests before compiling** (`new X()` goes through a helper), so the offsets in its artifacts do not match the file. `originalOffset` maps them back; compiler errors take their position from the formatted message, which forge corrects. Syntax trees are of the files as they are written.
+- **No run may give the next build work.** Forge compiles again what it finds compiled in another way, and `forge test --debug` makes it forget every test that was built without the full input of the compiler (`enable_debug_build_info` in its source). So whatever compiles passes `OUTPUTS`, and debug runs and runs under other compiler settings happen in a place of their own (`aside.rs`). That place is filled from the project's build: the artifacts, and Forge's cache file with the folders adapted, or Forge would start anew. A test that looks into `out/` has to find what its run was compiled to, so then it stays in the project. The tests that begin with `no_run_gives_the_next_build_work` hold every kind of run to this, and `tests/speed.rs` times the app against Forge alone.
+- **What has been read is not read again.** `contracts.list` is asked for after every build and run. `Kept` holds each artifact until its file changes, and the page names what it has by key (`lib/built.ts`), so only the rest is sent, and unchanged contracts stay the same objects. A view that depends on `contracts` is drawn anew only if something is different.
+- **Syntax trees are expensive.** In the artifacts they made builds more than four times slower. `syntax.rs` asks the compiler itself, without any code, for the files that are wanted; where that is not possible, such as for files outside the project, Forge builds them in a place of their own. Ask only for what is on screen (`shown` in the store).
+- **A run that nobody has asked for yet must not be wrong, and must not be noticed.** `forge.debug` with `early` keeps the answer, and hands it out only if every source and setting has the same time as then. It does not wait for its turn, is refused with a fork, and is left out of the list of programs. The page does not ask for it if the test did anything that outlasts it (`reachesOutside`).
+- **Forge's answer can be one line of many megabytes.** `pump` looks for line breaks only in what is new. Traces are nearly all of that answer, so `results.rs` sets them apart, and a view asks for those of one test.
 - **An address does not identify a contract.** Local chains hand out the same addresses after every restart. `identify` goes by runtime code.
 - **Names are scoped.** `labels` in the store describes the connected chain only. Test traces bring their own through `LabelScope`.
 - **Traces explode.** With memory, a loop over 200 array items is a 200 MB trace. `traceTx` and `traceCall` cap the size and report what was left out. A failed run keeps its end; steps after missing ones carry `gap` and `usedBefore`, and nothing may be concluded across a gap.
@@ -113,6 +119,7 @@ Rust and npm dependencies are locked. Node, rustup, Foundry and the AppImage too
 | Layer | Where | Runs |
 |---|---|---|
 | Core | `crates/core/tests/foundry.rs` | Real forge, cast, anvil and chisel |
+| Speed | `crates/core/tests/speed.rs` | The app and Forge alone, in turns on the same project |
 | EVM library and models | `ui/src/**/*.test.ts` | Vitest, against real compiled artifacts |
 | Sample projects | `scripts/test-samples.sh` | `forge test` |
 | Panels | `ui/e2e/*.mjs`, run by `ui/e2e/run.mjs` | Chromium against the real backend and Foundry, with expected values worked out independently |

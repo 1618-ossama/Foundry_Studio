@@ -4,6 +4,19 @@ What has changed for users. What comes next is in the [roadmap](docs/roadmap.md)
 
 ## Not released yet
 
+### Speed
+
+The app should never make you wait longer than Foundry does. Running all tests, debugging one, repairing it, building and running all tests again took 17 seconds in a project of 100 contracts and 500 tests. Now it takes 1.8, and in a project of 5 contracts 1.3 instead of 4. (Measured in January 2027 with 24 threads, without the time for drawing.)
+
+- After a look into the debugger, the next build no longer compiles every test again. Debug runs have a folder of the app's own, which begins as a copy of your build. The same goes for tests and gas reports under other compiler settings, unless a test could notice because it reads from `out/` or may start programs.
+- The first build of a large project takes 2 seconds instead of 11, and `out/` is smaller. Syntax trees are no longer part of every build: *Architecture* and *Audit* ask the compiler for them when you look at them.
+- The debugger opens at once on a failed test. Its run is recorded while you read what went wrong, and used only if nothing has changed since. Tests that start programs, use files or the environment, or reach a node are not run a second time for this.
+- Results of large test runs are on screen in a fraction of the time. The app searched Forge's answer again from its end for every piece that arrived, and sent the calls of every test to the window. Now it reads each piece once, and fetches the calls of the test you select.
+- After a build, only the contracts that have changed are read and drawn again. In the large project, the app's own process needs at most 160 MB instead of 650.
+- *Architecture* says that a test *creates* a contract, where it said that it only refers to it. It also connects contracts whose names begin with a small letter, and those imported under another name.
+
+### Right answers
+
 - *Audit* keeps a decision with the code it was made about, and no longer with a line. Before, after an edit "not a flaw" could pass to another finding of the same kind in the file, and the audit could then say that nothing was left to decide. When the function around it has changed, the app asks again; *Still not a flaw* and *It still holds* confirm a decision for the code as it is now. **With 0.1.0 only the line was noted, so you are asked once about everything you have set aside or accepted.**
 - A test that passed says so if it tested nothing. Forge passes an invariant also if every one of its calls reverted. Such a test is now marked *Tested nothing* in *Tests*, *Seed sweep*, *Campaigns* and the editor, and counted on the dashboard and in saved results. If only some functions never succeeded, they are named.
 - *Medusa and Echidna* say so, too. Of Medusa's runs, the app shows the functions of which no call succeeded, and with what they reverted. Echidna does not report how calls ended, so there the app goes by the lines that ran, and says "probably".

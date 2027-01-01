@@ -302,7 +302,8 @@ contract HollowTest is Test {
   const target = () => inPage(() => window.studio.get().debugTarget)
   await press(deposit, 1)
   const first = await until(target, 'the debugger')
-  assert.equal(first.opts.matchTest, '^test_DepositUpdatesBalance\\(')
+  // It has been run, so it is repeated as it was.
+  assert.equal(first.opts.matchTest, '^test_DepositUpdatesBalance\\(\\)$')
   assert.equal(first.opts.matchContract, '^VaultTest$')
   assert.equal(first.opts.matchPath, 'test/Vault.t.sol')
   await page.locator('[data-panel="debugger"] .dbg-summary', { hasText: 'test_DepositUpdatesBalance' }).waitFor({ timeout: 90_000 })

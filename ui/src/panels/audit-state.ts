@@ -162,6 +162,9 @@ export async function record(f: Scanned, status: 'open' | 'rejected', show = tru
   return id
 }
 
+/** The contracts that `surface` is about. */
+let described: unknown
+
 /** Reads the code and runs the quick tools. Each may fail without losing the others. */
 export async function gather() {
   const { root } = now()
@@ -177,6 +180,7 @@ export async function gather() {
       problems.push(`${what}: ${errText(e)}`)
     }
   }
+  described = get().contracts
   await part('Reading the contracts', () => call<Surface[]>('audit.surface'), (surface) => ({ surface }))
   await part('Hashing the sources', () => call<Record<string, string>>('audit.sources'), (sources) => ({ sources }))
   await part('Running forge lint', scanned, () => ({}))
@@ -275,8 +279,11 @@ beforeLeaving.add(async () => {
 
 useStore.subscribe((s, p) => {
   if (s.project?.root !== p.project?.root || s.fsVersion !== p.fsVersion) void load().then(follow)
-  // What was read from the code no longer describes it.
-  if (s.contracts !== p.contracts && now().surface && !now().gathering) void call<Surface[]>('audit.surface').then((surface) => put({ surface }), () => {})
+  // What was read from the code no longer describes it. It is read again for whoever looks at it.
+  if (now().surface && !now().gathering && described !== s.contracts && s.shown.includes('audit')) {
+    described = s.contracts
+    void call<Surface[]>('audit.surface').then((surface) => put({ surface }), () => {})
+  }
   if (s.fsVersion !== p.fsVersion && now().sources) void call<Record<string, string>>('audit.sources').then((sources) => put({ sources }), () => {})
 })
 void load()

@@ -1,5 +1,6 @@
+import { parseAbi, toFunctionSelector } from 'viem'
 import { describe, expect, it } from 'vitest'
-import { allTests, escapeGlob, listed, matchFor, parseDuration, parseResult, regressionTest, slim, testedNothing, toFrame, toShow, untested, untestedText, type Test } from './tests-model'
+import { again, allTests, escapeGlob, listed, matchFor, parseDuration, parseResult, reachesOutside, regressionTest, slim, testedNothing, toFrame, toShow, untested, untestedText, type Test, type Traces } from './tests-model'
 
 const call = { sender: '0x1804c8ab1f12e6bbf3894d4083f33e07309d1f38', addr: '0x5615deb798bb3e4dfa0139dfa1b3d433cc23b72f', calldata: '0x371303c0', contract_name: 'test/A.t.sol:H', func_name: 'inc', args: '' }
 const result = {
@@ -101,5 +102,24 @@ describe('a pass that tested nothing', () => {
   it('is what comes up after a run without failures', () => {
     const fine = { ...campaign({ calls: 9, reverts: 0, metrics: {} }), id: 'fine' }, empty = { ...campaign({ calls: 9, reverts: 9, metrics: {} }), id: 'empty' }, failed = { ...fine, id: 'failed', status: 'Failure' as const }
     expect([toShow([fine, empty], null)?.id, toShow([fine, empty, failed], null)?.id, toShow([fine, empty], 'fine')?.id]).toEqual(['empty', 'failed', 'fine'])
+  })
+})
+
+describe('a run that is recorded before anybody asks', () => {
+  const VM = '0x7109709ecfa91a80626ff3989d68f67f5b1dd12d'
+  const cheats = parseAbi(['function prank(address)', 'function readFile(string) view returns (string)', 'function createSelectFork(string) returns (uint256)', 'function ffi(string[]) returns (bytes)', 'function envOr(string,uint256) view returns (uint256)'])
+  const calls = (...to: [string, string][]): Traces => [['Setup', { arena: to.map(([address, data]) => ({ children: [], logs: [], trace: { address, data } })) }]] as unknown as Traces
+  const call = (signature: string) => toFunctionSelector(`function ${signature}`) + '00'.repeat(32)
+  it('is not one that leaves something behind, or depends on more than the sources', () => {
+    expect(reachesOutside(calls([VM, call('prank(address)')], ['0x01', call('ffi(string[])')]), cheats)).toBe(false)
+    for (const signature of ['ffi(string[])', 'readFile(string)', 'createSelectFork(string)', 'envOr(string,uint256)']) expect(reachesOutside(calls([VM, call('prank(address)')], [VM, call(signature)]), cheats), signature).toBe(true)
+    // Another interface for the cheatcodes: nobody knows what it calls.
+    expect(reachesOutside(calls([VM, '0x12345678']), undefined)).toBe(true)
+  })
+  it('asks for the same as the button, with the inputs that failed', () => {
+    const t = allTests(parseResult(result)).find((x) => x.counterexample)!
+    expect(again(t, { fuzzSeed: '0x1', fuzzRuns: 5, matchTest: 'old' })).toMatchObject({ fuzzRuns: 5, matchPath: t.path, matchContract: `^${t.contract}$` })
+    expect(again({ ...t, counterexample: { sequence: false, calls: [{ calldata: '0x', fuzz_seed: '0x9' } as never] } }, { fuzzSeed: '0x1' }).fuzzSeed).toBe('0x9')
+    expect(again({ ...t, counterexample: undefined }, { fuzzSeed: '0x1' }).fuzzSeed).toBe('0x1')
   })
 })

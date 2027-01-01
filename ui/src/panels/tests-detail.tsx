@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toFunctionSelector, type AbiFunction } from 'viem'
 import { call } from '../backend'
 import { CallTree } from '../components/CallTree'
@@ -7,12 +7,13 @@ import { BarChart, Meter } from '../components/charts'
 import { Badge, Button, ErrorBox, Hash, KV, Note, Section, Stat, Stats, Tabs } from '../components/ui'
 import { decodeCall } from '../lib/abi'
 import { int } from '../lib/format'
-import { debug, labelFor, openFile, shared, toast, useStore, type Label } from '../store'
+import { debug, get, labelFor, openFile, shared, toast, useStore, type Label, type TestRun } from '../store'
 import { regressionProof } from './audit-model'
+import type { TestTarget } from './dbg-load'
 import { Target } from './tests-sequence'
-import { CONSOLE, VM, findTraces, labeledAddresses, regressionTest, testedNothing, toFrame, untested, untestedText, type Phase, type Test, type Traces } from './tests-model'
+import { CONSOLE, VM, labeledAddresses, regressionTest, testedNothing, toFrame, untested, untestedText, type Phase, type Test, type Traces } from './tests-model'
 import { run, useTests } from './tests-state'
-import { exactly, matchFor } from './tests-model'
+import { again, matchFor, reachesOutside } from './tests-model'
 
 export const STATUS = {
   Success: { tone: 'good', word: 'Passed', icon: 'check' },
@@ -55,16 +56,59 @@ async function audit(t: Test, seed?: string) {
   else await addIssue({ ...issue, ...(/^(test|invariant)/.test(t.fn) && { proof: itself }) })
 }
 
-export function Detail({ test: t, result, opts }: { test: Test; result: Record<string, any>; opts: Record<string, unknown> }) {
+/** The calls that a test has made. They are nearly all that a run leaves, so they stay in the core until somebody looks. */
+function useTraces(id: number | undefined, t: Test) {
+  const of = `${id} ${t.suite} ${t.entry}`
+  const [found, setFound] = useState<{ of: string; traces: Traces | null }>()
+  useEffect(() => {
+    let live = true
+    const show = (traces: Traces | null) => live && setFound({ of, traces })
+    call<Traces | null>('forge.traces', { id, suite: t.suite, test: t.entry }).then(show, () => show(null))
+    return () => void (live = false)
+  }, [of])
+  return found?.of === of ? found.traces : undefined
+}
+const NONE: Traces = []
+
+/** What a project may do that a test could leave behind. */
+const LASTING = ['ffi', 'write', 'comment', 'env', 'unreadable']
+/**
+ * While somebody reads why a test has failed, the debugger gets its run ready. Only of one that leaves nothing behind
+ * when it runs once more.
+ */
+function usePrepared(target: TestTarget, wanted: boolean) {
+  const harmless = useStore((s) => !!s.trust?.trusted && !s.trust.powers.some((p) => LASTING.includes(p.kind)))
+  const now = useRef(target)
+  now.current = target
+  const key = JSON.stringify(target.opts)
+  useEffect(() => {
+    if (!wanted || !harmless) return
+    let drop: (() => void) | undefined, live = true
+    const opened = () => { const t = get().debugTarget; return t?.kind === 'test' && JSON.stringify(t.opts) === key }
+    // Not for each test that somebody passes on the way through the list.
+    const timer = setTimeout(() => void import('./dbg-load').then((m) => { if (live && !opened()) drop = m.prepare(now.current) }), 200)
+    return () => {
+      live = false
+      clearTimeout(timer)
+      drop?.()
+    }
+  }, [key, wanted, harmless])
+}
+
+export function Detail({ test: t, run: { result, opts, traces: id } }: { test: Test; run: TestRun }) {
   const seed = opts.fuzzSeed as string | undefined
   const running = useTests((s) => !!s.running || s.campaigning)
   const busy = useStore((s) => !s.project)
   const contracts = useStore((s) => s.contracts)
-  const traces = useMemo(() => findTraces(result, t), [result, t])
+  const found = useTraces(id, t), traces = found ?? NONE
   // These addresses exist only inside the test run, so their names must not reach the live chain's.
   const names = useMemo(() => nameAddresses(traces, t, labeledAddresses(result, t)), [traces, t, result, contracts])
   const cx = t.counterexample
   const usedSeed = cx?.calls[0]?.fuzz_seed ?? (t.kind === 'fuzz' || t.kind === 'invariant' ? seed : undefined)
+  const target: TestTarget = { kind: 'test', name: t.name, labels: names, opts: again(t, opts) }
+  const cheatcodes = useStore((s) => s.cheatcodes?.abi)
+  const outside = useMemo(() => reachesOutside(traces, cheatcodes), [traces, cheatcodes])
+  usePrepared(target, t.status === 'Failure' && !!found && !outside && !opts.forkUrl && !running)
   return (
     <LabelScope.Provider value={names}>
     <div className="pad">
@@ -78,7 +122,7 @@ export function Detail({ test: t, result, opts }: { test: Test; result: Record<s
           <Button small icon="code" onClick={() => openTest(t)}>Open test</Button>
           <Button small icon="play" disabled={busy || running} onClick={() => void run(`${t.contract}.${t.fn}`, { ...matchFor([t]), matchPath: t.path })}>Run this test</Button>
           {t.status === 'Failure' && <Button small icon="shield" title="Record this failure as an audit finding, with this test as its proof" onClick={() => audit(t, usedSeed)}>Add to audit</Button>}
-          {t.status !== 'Skipped' && <Button small icon="bug" disabled={busy || running} title="Run it again and step through its opcodes" onClick={() => debug({ kind: 'test', name: t.name, labels: names, opts: { ...opts, fuzzSeed: usedSeed ?? seed, ...exactly(t) } })}>Debug opcodes</Button>}
+          {t.status !== 'Skipped' && <Button small icon="bug" disabled={busy || running} title="Run it again and step through its opcodes" onClick={() => debug({ ...target })}>Debug opcodes</Button>}
         </div>
       </div>
       {t.status === 'Failure' && t.reason && <ErrorBox error={t.reason} />}
@@ -100,6 +144,7 @@ export function Detail({ test: t, result, opts }: { test: Test; result: Record<s
       {t.kind === 'invariant' && <InvariantStats test={t} seed={usedSeed} />}
       {t.logs.length > 0 && <Section title="Logs"><div className="output">{t.logs.join('\n')}</div></Section>}
       <TraceView key={t.id} traces={traces} />
+      {found === null && t.status !== 'Skipped' && <p className="muted">The calls of this test are not kept any more. Run it again to see them.</p>}
     </div>
     </LabelScope.Provider>
   )

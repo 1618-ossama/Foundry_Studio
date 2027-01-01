@@ -633,4 +633,47 @@ async function breakpoints(studio) {
   step('a trace of more than a hundred thousand steps goes line by line without delay')
 }
 
-await Promise.all([withStudio(byLine), withStudio(breakpoints), withStudio(kinds), withStudio(campaigns), withStudio(long), withStudio(settings), withStudio(constructors)])
+/** The run of a failed test is recorded while somebody reads what went wrong, and only used if it still holds. */
+async function ready(studio) {
+  const { page, inPage, open, shot } = studio
+  const asked = []
+  page.on('request', (r) => {
+    const b = r.url().endsWith('/rpc') ? r.postDataJSON() : {}
+    if (b.method === 'forge.debug') asked.push({ early: !!b.params.early, test: b.params.matchTest, over: r.response() })
+  })
+  const { root, tests, run, d, at } = await setup(studio)
+  const debug = async () => { await open('tests'); await tests.getByRole('button', { name: 'Debug opcodes' }).click() }
+  /** Debug runs that the list of programs shows. */
+  const runs = () => inPage(() => window.studio.get().jobs.filter((j) => j.args.includes('--dump')).length)
+  await run({ matchTest: 'test_(Assert|Revert|Pass)' })
+  await until(() => asked.length === 1, 'the failed test on screen to be recorded')
+  assert.deepEqual([asked[0].early, asked[0].test], [true, '^test_Assert\\(\\)$'])
+  await asked[0].over
+  await until(async () => (await runs()) === 0, 'it to be gone from the list of programs')
+  await debug()
+  await at('assertEq(c.n(), 5, "sum");')
+  assert.equal(await runs(), 0, 'nothing had to run again')
+  await shot('debug-ready')
+  step('the debugger opens with what was recorded while the failure was on screen')
+
+  // By another program, of which the app has not heard.
+  const file = `${root}/test/Kinds.t.sol`
+  writeFileSync(file, SOURCE.replace('assertEq(c.n(), 5, "sum");', 'assertEq(c.n(), 4, "sum");'))
+  await debug()
+  await until(async () => /Succeeded/.test(await flat(d.locator('.dbg-summary'))), 'the test as it is now', 30_000)
+  assert.equal(await runs(), 1)
+  step('after a change it runs again, and shows what it does now')
+
+  // What was built before is the same object, so nothing that shows it is drawn anew.
+  const pass = () => inPage(async () => (await import('/src/panels/tests-state.ts')).run('Kinds', { matchContract: '^KindsTest$', matchTest: 'test_Pass' }))
+  await pass()
+  await inPage(() => (window.before = window.studio.get().contracts))
+  const now = asked.length
+  await pass()
+  assert.ok(await inPage(() => window.before.length > 5 && window.before === window.studio.get().contracts))
+  await page.waitForTimeout(600)
+  assert.equal(asked.length, now, 'a test that passes is not recorded')
+  step('a run that compiles nothing changes nothing')
+}
+
+await Promise.all([withStudio(ready), withStudio(byLine), withStudio(breakpoints), withStudio(kinds), withStudio(campaigns), withStudio(long), withStudio(settings), withStudio(constructors)])

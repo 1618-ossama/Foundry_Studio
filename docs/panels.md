@@ -9,6 +9,7 @@ Every panel is one default-exported React component in `ui/src/panels/<Name>.tsx
 | `ui/src/store.ts` | Global state (`useStore`, `get`, `set`), navigation (`openPanel`, `openTx`, `debug`, `openFile`), `build`, `useBuild` (how the last build ended), `toast`, `guard`, `LAB`, `labContract`, `shared.known/find` |
 | `ui/src/lib/chain.ts` | `rpc`, `ensureNode`, `deploy`, `write`, `read`, `send`, `sandbox`, `snapshot`, `traceTx`, `traceCall`, `placeOf`, `callTree`, `stateDiff`, `identify`, `behind` (what a proxy points to), `runTool` (Cast and Forge) |
 | `ui/src/lib/{names,proxy,unmined}.ts` | Names that two addresses share, whose layout names a slot, and which RPC methods change the chain without a block |
+| `ui/src/lib/built.ts` | `have` and `completed`: what the page has of a build, and how the rest is asked for |
 | `ui/src/lib/solidity.ts` | `outline`: the contracts and functions of a file, also of one that does not compile. `places`: finds code again after an edit |
 | `ui/src/plugins/registry.ts` | `candidates` and `decodeCallAt`: which ABI decodes, in which order, and whether the contract is known or guessed |
 | `ui/src/panels/report.ts` | `saveReport`: results as a new file in `reports/` |
@@ -25,6 +26,7 @@ Every panel is one default-exported React component in `ui/src/panels/<Name>.tsx
 - **Every state is designed**: no project, no node, running, empty, failed, success. Use `Empty`/`NeedsNode`, with the button that fixes the situation.
 - **Errors say what to do next.** Throw from async `Button` handlers (they toast), or render `ErrorBox` when the failure belongs to a form. An error toast stays until it is dismissed, so it is only for what went wrong: `info` is for what was done, `note` for what was not done and is no fault, such as after the user's own no.
 - **An empty list is not good news by itself.** If it comes from the build, ask `useBuild` whether there was one.
+- **Work only for what is seen.** A panel goes on while it is hidden. If what it shows takes long to get, wait until the panel is in `shown`.
 - **Guard against stale async results**: an effect that awaits must ignore its result after cleanup. Refresh what shows the chain as it is now when `useChainState()` changes; recorded things, such as a trace, do not reload. Select narrow slices of the store; never return a new object or array from a selector.
 - **Money is `bigint`.** Convert to `number` only for drawing.
 - Panels are docked at widths from about 300 px up. No horizontal page scroll; use `minmax(0, 1fr)`, wrapping rows and `Split`.

@@ -5,18 +5,17 @@
 //! It runs the test or transaction a second time. So every answer comes with the pc and the gas of its step,
 //! and the UI compares them with the recording before it shows a value.
 
-use crate::debug::{Debug, PREFIX};
-use crate::forge::{unfamiliar, OUTPUTS, OUTPUTS_ENV};
+use crate::debug::Debug;
+use crate::forge::{unfamiliar, Env, OUTPUTS, OUTPUTS_ENV};
 use crate::process::{command, cut, env_guard, kill_group, spawn_tied, strip_ansi, QUIET_GIT};
 use crate::{Result, Studio, StudioError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// For one answer. They take less than a millisecond.
@@ -230,18 +229,8 @@ impl Talk {
 }
 
 impl Studio {
-    /// Where `cast` compiles the project for itself: it asks the compiler for other things than the app does,
-    /// and would leave them in the project's own folders.
-    fn vars_dir(&self) -> PathBuf {
-        self.cfg.data_dir.join(format!("{PREFIX}{}-variables", std::process::id()))
-    }
-
-    pub(crate) fn vars_forget(&self) {
-        self.vars.stop();
-        let _ = std::fs::remove_dir_all(self.vars_dir());
-    }
-
-    fn vars_command(&self, p: &mut Start) -> Result<(Command, &'static str)> {
+    /// `place` is where a test compiles.
+    fn vars_command(&self, p: &mut Start, place: &Env) -> Result<(Command, &'static str)> {
         let root = self.project_root()?;
         let tool = if p.hash.is_some() { "cast" } else { "forge" };
         let mut cmd = command(&self.resolve_tool(tool)?.0);
@@ -251,12 +240,12 @@ impl Studio {
                 return Err(StudioError::BadRequest("Not the hash of a transaction".into()));
             }
             let url = self.anvil.lock().unwrap().url().ok_or(StudioError::NoNode)?;
-            let dir = self.vars_dir();
             cmd.args(["run", hash, "--debug", "--with-local-artifacts"]).env("ETH_RPC_URL", url).envs(OUTPUTS_ENV);
-            cmd.env("FOUNDRY_OUT", dir.join("out")).env("FOUNDRY_CACHE_PATH", dir.join("cache"));
-            cmd.env("FOUNDRY_BUILD_INFO_PATH", dir.join("out/build-info"));
+            // It asks the compiler for other things than the app does, and would leave them in the project's folders.
+            cmd.envs(self.aside("variables").env());
         } else {
-            let (args, env) = self.debug_args(&mut p.test)?;
+            let args = self.debug_args(&mut p.test, place)?;
+            let env = [p.test.opts.env(), place.clone()].concat();
             cmd.args(["test", "--debug"]).args(args).args(OUTPUTS).args(p.test.opts.args()?).envs(env);
         }
         Ok((cmd, tool))
@@ -272,11 +261,14 @@ impl Studio {
         if self.open_root()? != self.project_root()? {
             return Err(StudioError::Cancelled);
         }
+        // A test is compiled where its debug run was, and nobody else may be at it meanwhile.
+        let mut turn = p.hash.is_none().then(|| self.filled.lock().unwrap_or_else(PoisonError::into_inner));
+        let place = turn.as_mut().map(|t| self.for_debugger(t, &p.test.opts)).transpose()?.map(|p| p.1).unwrap_or_default();
         // Only there while Forge compiles it.
         let _replay = p.test.replay.as_ref().map(|r| self.replay_file_in_turn(r)).transpose()?;
         // A transaction was compiled as the project says, or its code is not found.
-        let compiled = p.test.opts.compiled(&self.forge_config()?);
-        let (mut cmd, tool) = self.vars_command(&mut p)?;
+        let compiled = p.test.opts.compiled(&self.known_config());
+        let (mut cmd, tool) = self.vars_command(&mut p, &place)?;
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if !self.vars.is_open(p.id) {
             return Err(StudioError::Cancelled);

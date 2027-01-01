@@ -1,6 +1,8 @@
 //! Opcode-level traces of a Forge test, read from what `forge test --debug --dump` writes, and the
 //! end of a transaction's trace that is too long to show whole.
 
+use crate::artifacts::Output;
+use crate::aside::Inputs;
 use crate::forge::{Env, TestOpts};
 use crate::{rpc, Result, Studio, StudioError};
 use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -16,6 +18,8 @@ use std::time::Duration;
 /// Forge writes about 700 bytes a step, and more with memory in use. This stops a runaway test
 /// from filling the disk; it is around 1.5 million steps.
 const MAX_DUMP: u64 = 1 << 30;
+/// The same for a run that nobody has asked for yet: around 50,000 steps.
+const MAX_EARLY: u64 = 32 << 20;
 /// What the UI is given, in bytes of JSON: the same as for transactions.
 const WITH_MEMORY: usize = 24 << 20;
 const WITHOUT_MEMORY: usize = 48 << 20;
@@ -32,6 +36,23 @@ pub struct Debug {
     invariant_symbolic_depth: Option<u32>,
     /// A test that exists only while it is debugged.
     pub(crate) replay: Option<crate::campaign::Replay>,
+    /// What the page has of the project's contracts.
+    #[serde(default)]
+    have: crate::artifacts::Have,
+    /// Nobody has asked for it yet: it is kept until somebody does. It does not wait for its turn, and is refused if it
+    /// would use a node.
+    #[serde(default)]
+    early: bool,
+}
+
+/// A run that was recorded before anybody asked for it.
+pub struct Early {
+    /// The project, and what was asked for.
+    of: String,
+    /// The answer, as text: taken apart it would need many times as much memory.
+    answer: String,
+    place: Output,
+    inputs: Inputs,
 }
 
 /// One call. Those at depth 1 are setUp, the calls of an invariant sequence, and the test.
@@ -356,35 +377,61 @@ impl Studio {
         Ok(trace.shown())
     }
 
-    /// Runs one test again with every step recorded.
-    /// What `forge test --debug` needs beyond the options of any test run. Names a test if none is.
-    pub(crate) fn debug_args(&self, p: &mut Debug) -> Result<(Vec<String>, Env)> {
+    /// What `forge test --debug` needs beyond the options of any test run. Names a test if none is. `place` says where
+    /// it compiles.
+    pub(crate) fn debug_args(&self, p: &mut Debug, place: &Env) -> Result<Vec<String>> {
         if p.opts.match_test.is_none() {
             // setUp failed, so there is no test to name; forge needs exactly one, and any will do.
-            p.opts.match_test = Some(self.first_test(&p.opts)?);
+            p.opts.match_test = Some(self.first_test(&p.opts, place)?);
         }
         let mut args = vec![];
         if let Some(solver) = &p.solver {
             args.extend(self.solver_args(solver)?);
             args.extend(p.invariant_symbolic_depth.map(|n| format!("--symbolic-invariant-depth={n}")));
         }
-        Ok((args, p.opts.env()))
+        Ok(args)
     }
 
-    pub(crate) fn forge_debug(&self, mut p: Debug) -> Result<Value> {
-        let config = self.forge_config()?;
+    /// Runs one test again with every step recorded, unless just that has been done already.
+    pub(crate) fn forge_debug(&self, asked: Value) -> Result<Value> {
+        let mut p: Debug = crate::args(asked.clone())?;
+        let mut of = asked;
+        if let Some(o) = of.as_object_mut() {
+            o.remove("have");
+            o.remove("early");
+        }
+        // Another project may be open by the time that an early run is over, and have a test of the same name.
+        let of = format!("{} {of}", self.project_root()?.display());
+        let config = self.known_config();
+        let free = || p.opts.env().iter().all(|(k, _)| *k != "FOUNDRY_ETH_RPC_URL") && config["eth_rpc_url"].is_null();
+        let mut turn = match self.filled.try_lock() {
+            Ok(turn) if p.early && free() => turn,
+            _ if p.early => return Err(StudioError::Cancelled),
+            Ok(turn) => turn,
+            Err(_) => self.debug_turn(),
+        };
+        if let Some(e) = self.early.lock().unwrap().as_ref().filter(|e| e.of == of && e.inputs.are_unchanged()) {
+            let mut answer: Value = serde_json::from_str(&e.answer)?;
+            answer["artifacts"] = self.artifacts(&e.place)?.shown(&p.have);
+            return Ok(if p.early { Value::Null } else { answer });
+        }
         // The same inputs have to come again when the variables are read, in a second run.
         if p.opts.fuzz_seed.as_ref().is_none_or(|s| s.is_empty()) && config["fuzz"]["seed"].is_null() {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos());
             p.opts.fuzz_seed = Some(format!("{now:#x}"));
         }
-        let _replay = p.replay.as_ref().map(|r| self.replay_file(r)).transpose()?;
+        let (place, mut env) = self.for_debugger(&mut turn, &p.opts)?;
+        if p.early {
+            env.push(("STUDIO_EARLY", "1".into())); // by which the page knows it
+        }
+        // Only now, as it is no part of the project's build.
+        let replay = p.replay.as_ref().map(|r| self.replay_file(r)).transpose()?;
         let dir = self.scratch_dir();
-        let (more, _) = self.debug_args(&mut p)?;
+        let more = self.debug_args(&mut p, &env)?;
         let mut args: Vec<String> = ["test", "--debug", "--dump"].map(String::from).into();
         args.push(dir.0.to_string_lossy().into_owned());
         args.extend(more);
-        let o = self.forge_test_run(args, &p.opts, Some(MAX_DUMP))?;
+        let o = self.forge_test_run(args, &p.opts, &env, Some(if p.early { MAX_EARLY } else { MAX_DUMP }))?;
         let file = fs::File::open(dir.0.join("trace.json"));
         let whole = o.code == 0;
         let Ok(file) = file else { return Err(o.failure("forge test --debug")) };
@@ -404,7 +451,7 @@ impl Studio {
         let (steps, memory, skipped) = dump.tail.finish();
         let phases: Vec<Value> =
             dump.phases.iter().map(|c| json!({ "to": c.to, "input": c.input, "failed": !c.success })).collect();
-        Ok(json!({
+        let mut answer = json!({
             "first": call.entry_step, "fuzzSeed": p.opts.fuzz_seed, "compiled": p.opts.compiled(&config),
             "phases": phases, "phase": dump.phase, "contracts": contracts(&dir.0),
             "from": call.from, "to": call.to, "input": call.input, "value": call.value, "gasLimit": call.gas_limit,
@@ -412,7 +459,16 @@ impl Studio {
                 "gas": call.gas_used, "failed": !call.success, "returnValue": call.output, "structLogs": steps,
                 "memory": memory, "truncated": false, "skipped": skipped,
             },
-        }))
+        });
+        if p.early {
+            let inputs = Inputs::of(&self.project_root()?, &place);
+            *self.early.lock().unwrap() = Some(Early { of, answer: answer.to_string(), place, inputs });
+            return Ok(Value::Null);
+        }
+        // As they were compiled for this run, but for what was only written for it: that has no source any more.
+        drop(replay);
+        answer["artifacts"] = self.artifacts(&place)?.shown(&p.have);
+        Ok(answer)
     }
 }
 

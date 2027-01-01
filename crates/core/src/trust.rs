@@ -40,7 +40,7 @@ pub(crate) fn runs_project(method: &str, p: &Value) -> bool {
     match method {
         "forge.build" | "forge.test" | "forge.gas" | "forge.coverage" | "forge.lint" | "forge.mutate" | "forge.symbolic"
         | "forge.debug" | "vars.start" | "campaign.run" | "campaign.replay" | "campaign.tmin" | "campaign.cmin"
-        | "analysers.run" | "fuzzers.run" => true,
+        | "analysers.run" | "fuzzers.run" | "contracts.graph" | "audit.surface" => true,
         // Chisel compiles with the project's settings as soon as it starts, and whoever types in a shell that
         // opens in the project runs its files. One in the home folder does not.
         "pty.open" => p["kind"] == "chisel" || p["home"] != true,

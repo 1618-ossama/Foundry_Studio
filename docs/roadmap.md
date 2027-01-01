@@ -14,15 +14,9 @@ It should be out before 26 January 2027, when the Glamsterdam upgrade reaches Et
 
 A decision in *Audit* belongs to code and no longer to a line, and a test that passed says so if it tested nothing. The [changelog](../CHANGELOG.md) has the details.
 
-### 2. No waiting for nothing
+### 2. No waiting for nothing: done
 
-The app is slower than Foundry itself, and need not be. On a project of 100 contracts and 500 tests, running the tests, debugging one, repairing it, building and testing again takes 16 seconds today. A first version of the repairs takes 2.4, and on a project of 5 contracts 1.3 instead of 4.6. (Measured in January 2027, without the time for drawing.)
-
-- After a look into the debugger, Forge compiles everything again at the next build. Debug runs will get a folder of their own.
-- Every build asks for syntax trees, which makes the first one four times slower. Only *Architecture* and *Audit* need them, and will ask for them themselves.
-- After every build and every run the app reads all compiled contracts again. It will keep what has not changed, which also saves most of the memory.
-- The debugger is prepared as soon as a test has failed, so that it opens at once.
-- A test compares the app with Forge alone, so that it stays fast.
+The app takes hardly longer than Foundry itself, and the debugger opens at once on a test that has failed. A test compares both, so that it stays that way. The [changelog](../CHANGELOG.md) has the figures.
 
 ### 3. Ready for Glamsterdam
 
@@ -102,6 +96,7 @@ These are not planned. The first three can be done in the app's terminal, and th
 ## Known limits
 
 - The attack surface in *Audit* sees only calls and storage writes of assembly, takes both sides of every branch, and knows a caller check only by its form.
+- A run under other compiler settings compiles in the project's own folder if the name of that folder stands in any of its sources, or if `ffi` is on. The next build then compiles everything again.
 - A decision in *Audit* is asked about again when its function has changed, but not when a modifier or a function that it calls has.
 - Whether Echidna's calls succeeded is read from the lines that ran. Nothing can be said that way about functions written on one line, that can end early, that are inherited from another file, or whose end the optimizer shares with others. Medusa counts.
 - Linux only. The aarch64 files are built and tested in a virtual display, and have not been tried on a real ARM computer.

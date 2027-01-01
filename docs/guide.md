@@ -191,7 +191,7 @@ Builds real `cast` commands from forms, for conversions, encoding and chain quer
 
 ### Architecture
 
-Shows which of the project's contracts inherit from, create, use or reference others, read from the compiled source. Build first. Select a contract for its members and source.
+Shows which of the project's contracts inherit from, create, use or reference others. Build first. The compiler reads the contracts when you look at this panel, which takes a moment in a large project, and longer with *Tests and scripts*. Select a contract for its members and source.
 
 ### Docs
 
@@ -363,7 +363,9 @@ Runs `forge test` under conditions you choose: unit, fuzz, invariant and fork te
 - A failure comes with a counterexample that can be copied as a regression test.
 - *History* compares two runs.
 
-**Debug opcodes** runs one test again with every step recorded, and opens it at the last line of your own code before the failure. From there you can go line by line, also backwards. It needs no node, and *Run again* compares the result after you change the code. The menu next to the test name switches between `setUp()`, the calls of an invariant sequence and the test itself.
+**Under other compiler settings** (*Optimizer runs*, *EVM version*, *Compile via IR*), here and in *Gas*, a run compiles in a folder of the app's own, and your build stays as it is. Only if a test could notice, because it reads from `out/` or the project allows `ffi`, the run uses the project's folder, and the next build compiles everything again.
+
+**Debug opcodes** runs one test again with every step recorded, and opens it at the last line of your own code before the failure. Of a failed test that is on screen this run is recorded beforehand, so that the debugger opens at once. It is recorded again if anything has changed since, and never beforehand for a test that starts programs, uses files or the environment, or reaches a node. From there you can go line by line, also backwards. It needs no node, and *Run again* compares the result after you change the code. The menu next to the test name switches between `setUp()`, the calls of an invariant sequence and the test itself.
 
 See [Fuzz and invariant testing](#fuzz-and-invariant-testing) for configuration, and [Cheatcodes](#cheatcodes) for `vm`.
 

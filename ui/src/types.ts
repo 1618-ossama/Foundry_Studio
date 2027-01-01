@@ -10,6 +10,8 @@ export interface StorageLayout { storage: StorageVar[]; types: Record<string, St
 export interface Contract {
   name: string
   source: string
+  /** Of a compiled contract of the project: another one as soon as anything about it is different. */
+  key?: string
   /** Compiler run it came from; gives meaning to the file indices in `sourceMap`. */
   build?: string
   kind?: string | null

@@ -3,7 +3,7 @@ import { useWidth } from '../components/charts'
 import { Badge, Button, cx, Empty, ErrorBox, Field, Note, Section, Select, Split } from '../components/ui'
 import { dateTime } from '../lib/format'
 import { debug, openFile, useStore } from '../store'
-import { call } from '../backend'
+import { diagram } from './arch-model'
 import { bases, bySeverity, mismatch, outdated, severity, undecided, type Base, type Issue } from './audit-model'
 import { inline, Place, SeverityBadge, STATUS, StatusBadge, Text } from './audit-parts'
 import { addIssue, change, patchIssue, placeIssue, record, runProof, useAudit, writeProof } from './audit-state'
@@ -187,11 +187,13 @@ function NewProof({ i }: { i: Issue }) {
   const testDir = useStore((s) => s.project!.test)
   const [edges, setEdges] = useState<Parameters<typeof bases>[1]>([])
   const [from, setFrom] = useState('')
+  const strange = useStore((s) => s.trust?.trusted === false)
   useEffect(() => {
+    if (strange) return
     let live = true
-    void call<{ edges: Parameters<typeof bases>[1] }>('contracts.graph').then((g) => live && setEdges(g.edges), () => live && setEdges([]))
+    void diagram(true).then((g) => live && setEdges(g.edges), () => live && setEdges([]))
     return () => void (live = false)
-  }, [contracts])
+  }, [contracts, strange])
   const offered = useMemo(() => bases(contracts, edges, i.file, testDir), [contracts, edges, i.file, testDir])
   const key = (b: Base) => `${b.file}:${b.name}`
   const base = offered.find((b) => key(b) === from)

@@ -44,7 +44,8 @@ export async function call<T = Json>(method: string, params: unknown = {}): Prom
   }
 }
 
-async function request<T>(method: string, params: unknown): Promise<T> {
+/** The same without a question to the user: what they would have to agree to is an error. */
+export async function request<T = Json>(method: string, params: unknown = {}): Promise<T> {
   if (isTauri) {
     const { invoke } = await import('@tauri-apps/api/core')
     try {

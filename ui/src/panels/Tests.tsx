@@ -3,7 +3,7 @@ import { useWidth } from '../components/charts'
 import { Icon } from '../components/Icon'
 import { Button, Check, cx, Empty, ErrorBox, Field, Input, Split, Stat, Stats, Tabs, Toolbar } from '../components/ui'
 import { compact, int } from '../lib/format'
-import { openPanel, openProblems, useStore } from '../store'
+import { openPanel, openProblems, useStore, type TestRun } from '../store'
 import { Campaign } from './tests-campaign'
 import { Campaigns } from './tests-campaigns'
 import { Detail, msText, shownAs, STATUS } from './tests-detail'
@@ -102,7 +102,7 @@ export default function Tests() {
   )
 }
 
-function Results({ suites, tests, narrow, selected, run: last }: { suites: Suite[]; tests: Test[]; narrow: boolean; selected: string | null; run: { result: Record<string, any>; opts: Record<string, unknown>; ms: number; label: string } }) {
+function Results({ suites, tests, narrow, selected, run: last }: { suites: Suite[]; tests: Test[]; narrow: boolean; selected: string | null; run: TestRun }) {
   const testDir = useStore((s) => s.project!.test)
   const [filter, setFilter] = useState<Filter>('all')
   const n = counts(tests), nothing = tests.filter(testedNothing).length
@@ -124,7 +124,7 @@ function Results({ suites, tests, narrow, selected, run: last }: { suites: Suite
   }
 
   const tree = <Tree suites={suites} filter={filter} onFilter={setFilter} selected={test?.id} onSelect={select} />
-  const detail = test && <Detail key={test.id} test={test} result={last.result} opts={last.opts} />
+  const detail = test && <Detail key={test.id} test={test} run={last} />
   return (
     <>
       <div className="tests-overview">

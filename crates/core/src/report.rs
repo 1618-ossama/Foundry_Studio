@@ -234,9 +234,9 @@ impl Studio {
         let config = self.forge_config().ok()?;
         let mut solc: BTreeSet<String> = config["solc"].as_str().map(String::from).into_iter().collect();
         if solc.is_empty() {
-            let built = self.artifacts().ok()?;
-            let own = built.all.iter().filter(|a| !is_dependency(&a.source));
-            solc.extend(own.filter_map(|a| a.json["metadata"]["compiler"]["version"].as_str().map(String::from)));
+            let built = self.artifacts(&self.output().ok()?).ok()?;
+            let own = built.all.iter().filter(|(a, _)| !is_dependency(&a.source));
+            solc.extend(own.filter_map(|(a, _)| a.compiler.clone()));
         }
         Some(json!({
             "solc": solc,

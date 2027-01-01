@@ -133,6 +133,7 @@ const dockOf = (id: string) => ORDER.find((ws) => apis[ws]?.getPanel(id))
 /** Starts what is seen for the first time, and ends what was closed. A panel on its way to another dock is in neither, so this has to run after the move. */
 function settle() {
   const seen = apis[get().workspace].panels.filter((p) => p.api.isVisible).map((p) => p.id)
+  if (seen.join() !== get().shown.join()) set({ shown: seen })
   useDocks.setState((s) => ({
     running: [...new Set([...s.running, ...seen])].filter(dockOf),
     empty: ORDER.filter((ws) => !apis[ws].panels.length),

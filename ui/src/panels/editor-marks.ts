@@ -5,7 +5,7 @@ import { monaco } from './editor-monaco'
 import type { Tab } from './editor-state'
 import { findTests, outcomeOf, outcomes, type Outcome, type TestContract, type TestFunction } from './editor-tests'
 import { formOpts, isBusy, runFile, useTests } from './tests-state'
-import { escapeGlob, escapeRegex } from './tests-model'
+import { again, escapeGlob, escapeRegex } from './tests-model'
 
 type Editor = monaco.editor.IStandaloneCodeEditor
 type Lane = monaco.editor.GlyphMarginLane
@@ -57,9 +57,9 @@ export function useTestMarks(editor: { current: Editor | null }, tab: Tab | unde
       await runFile(path, only, test ? `${contract.name}.${test.name}` : contract.name)
       built(tab)
     } else if (test) {
-      // A run that found a failure is repeated with its seed.
-      const opts = outcomeOf(found, contract.name, test.name)?.opts ?? formOpts(useTests.getState().form)
-      debug({ kind: 'test', name: `${test.name}()`, labels: {}, opts: { ...opts, ...only, matchPath: escapeGlob(path) } })
+      // What has been run is repeated with its inputs.
+      const o = outcomeOf(found, contract.name, test.name)
+      debug({ kind: 'test', name: `${test.name}()`, labels: {}, opts: o ? again(o.test, o.opts) : { ...formOpts(useTests.getState().form), ...only, matchPath: escapeGlob(path) } })
     }
   }
   const now = useRef(act)

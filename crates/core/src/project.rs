@@ -251,7 +251,7 @@ impl Studio {
         }
         *self.project.lock().unwrap() = Some(root.clone());
         self.lsp.stop();
-        self.vars_forget();
+        self.forget_project();
         let mut recent: Vec<Value> = self.load("recent")?.as_array().cloned().unwrap_or_default();
         recent.retain(|r| r != &json!(root));
         recent.insert(0, json!(root));
@@ -270,7 +270,7 @@ impl Studio {
     pub(crate) fn project_close(&self) -> Result<Value> {
         *self.project.lock().unwrap() = None;
         self.lsp.stop();
-        self.vars_forget();
+        self.forget_project();
         Ok(Value::Null)
     }
 

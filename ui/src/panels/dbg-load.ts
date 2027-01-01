@@ -3,11 +3,13 @@ import { decodeRevert } from '../lib/abi'
 import { call } from '../backend'
 import { doubtAbout, getTx, haltReason, placeOf, receiptOf, rpc, traceCall, traceTx, type Place, type StepTrace } from '../lib/chain'
 import { assemble } from '../lib/evm'
-import { adoptContracts, get, LAB, shared, type Artifacts, type Build, type DebugTarget, type Label } from '../store'
+import { completed, have, type Build, type Sent } from '../lib/built'
+import { get, isEarly, LAB, loadContracts, shared, type DebugTarget, type Label } from '../store'
 import type { Contract, TxRequest } from '../types'
 import { findCreations } from './dbg-creation'
 import { analyse, type Analysis } from './dbg-trace'
 import type { Compiled } from './dbg-vars-model'
+import { cancelJob } from './tests-state'
 
 export const SCRATCH: Hex = '0x00000000000000000000000000000000c0dec0de'
 /** Enough for any example, and little enough that a runaway loop still traces quickly. */
@@ -16,7 +18,7 @@ export const PLAYGROUND_GAS = 1_000_000
 /** Settings of a re-run that `DebugTarget` cannot express, keyed by the target object. */
 export const extras = new WeakMap<DebugTarget, { from?: Hex; gas?: Hex; place?: Place }>()
 
-type TestTarget = Extract<DebugTarget, { kind: 'test' }>
+export type TestTarget = Extract<DebugTarget, { kind: 'test' }>
 /** What a test run knows about its own addresses, none of which exist on the node. */
 export interface TestRun {
   name: string
@@ -55,16 +57,40 @@ export interface Run extends Analysis {
 
 let ids = 0
 
-interface TestTrace extends Pick<TestRun, 'first' | 'fuzzSeed' | 'compiled'> { phases: TestRun['phases']; phase: number; contracts: Record<string, string>; from: Hex; to: Hex; input: Hex; value: Hex; gasLimit: number; trace: StepTrace }
+/** The failed test that the core records before anybody has asked for it. */
+let early: { of: string; drop: () => void } | undefined
+const keyOf = (t: TestTarget) => JSON.stringify([t.opts, t.phase])
+
+/** Has the run of a test recorded, so that it is there when the debugger asks. What is returned stops that. */
+export function prepare(target: TestTarget): () => void {
+  let running = true
+  const drop = () => {
+    clearTimeout(patience)
+    if (early === mine) early = undefined
+    if (running) void cancelJob(isEarly, () => running)
+  }
+  const mine = { of: keyOf(target), drop }, patience = setTimeout(drop, 10_000)
+  early?.drop()
+  early = mine
+  call('forge.debug', { ...target.opts, phase: target.phase, early: true }).catch(() => {}).finally(() => {
+    running = false
+    clearTimeout(patience)
+  })
+  return drop
+}
+
+interface TestTrace extends Pick<TestRun, 'first' | 'fuzzSeed' | 'compiled'> { artifacts: Sent; phases: TestRun['phases']; phase: number; contracts: Record<string, string>; from: Hex; to: Hex; input: Hex; value: Hex; gasLimit: number; trace: StepTrace }
 
 async function loadTest(target: TestTarget): Promise<Run> {
+  // Another one would only be waited for. This one is waited for in the core.
+  if (early?.of !== keyOf(target)) early?.drop()
   const root = get().project?.root
-  const r = await call<TestTrace>('forge.debug', { ...target.opts, phase: target.phase })
+  const had = get(), r = await call<TestTrace>('forge.debug', { ...target.opts, phase: target.phase, have: have(had) })
   // Forge has just written these, so they match the code that ran even under other compiler settings.
-  const artifacts = await call<Artifacts>('contracts.list')
+  const artifacts = completed(r.artifacts, had)
   if (get().project?.root !== root) throw new Error('The project was closed while its test was running.')
-  const { evmVersion, optimizerRuns, viaIr, plain } = target.opts
-  if (!evmVersion && !optimizerRuns && !viaIr && !plain) adoptContracts(artifacts)
+  // If the project's own build was not up to date, it is now.
+  void loadContracts().catch(() => {})
   const contracts = Object.fromEntries(Object.entries(r.contracts).flatMap(([address, id]) => {
     const c = artifacts.contracts.find((x) => `${x.source}:${x.name}` === id)
     return c ? [[address, c]] : []

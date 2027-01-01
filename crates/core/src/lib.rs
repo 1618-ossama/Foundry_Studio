@@ -4,6 +4,7 @@
 mod analysers;
 mod anvil;
 mod artifacts;
+mod aside;
 mod attached;
 mod audit;
 mod bitcoin;
@@ -26,11 +27,13 @@ mod process;
 mod project;
 mod pty;
 mod report;
+mod results;
 mod rpc;
 mod script;
 mod store;
 mod surface;
 mod symbolic;
+mod syntax;
 mod toolchain;
 mod trust;
 mod vars;
@@ -65,6 +68,15 @@ pub struct Studio {
     pub(crate) lsp: lsp::Lsp,
     pub(crate) vars: vars::Vars,
     pub(crate) replaying: Mutex<()>,
+    /// The open project's settings, as Forge last gave them.
+    pub(crate) config: Mutex<Option<(PathBuf, Arc<Value>)>>,
+    /// What has been read of its build.
+    pub(crate) kept: Mutex<artifacts::Kept>,
+    /// Of the last test run.
+    pub(crate) traces: Mutex<results::Traces>,
+    pub(crate) early: Mutex<Option<debug::Early>>,
+    pub(crate) filled: Mutex<aside::Filled>,
+    pub(crate) settings: Mutex<aside::Settings>,
     pub(crate) anvil: Mutex<anvil::Node>,
     pub(crate) networks: networks::Networks,
     pub(crate) bitcoin: Mutex<bitcoin::Bitcoin>,
@@ -96,6 +108,12 @@ impl Studio {
             lsp: Default::default(),
             vars: Default::default(),
             replaying: Default::default(),
+            config: Default::default(),
+            kept: Default::default(),
+            traces: Default::default(),
+            early: Default::default(),
+            filled: Default::default(),
+            settings: Default::default(),
             anvil: Default::default(),
             networks: Default::default(),
             bitcoin: Default::default(),
@@ -142,6 +160,7 @@ impl Studio {
 
             "forge.build" => self.forge_build(args(p)?),
             "forge.test" => self.forge_test(args(p)?),
+            "forge.traces" => self.forge_traces(args(p)?),
             "forge.gas" => self.forge_gas(args(p)?),
             "forge.coverage" => self.forge_coverage(args(p)?),
             "forge.lint" => self.forge_lint(),
@@ -149,7 +168,7 @@ impl Studio {
             "forge.symbolic" => self.forge_symbolic(args(p)?),
             "symbolic.solvers" => Ok(self.symbolic_solvers()),
             "script.run" => script::run(args(p)?),
-            "forge.debug" => self.forge_debug(args(p)?),
+            "forge.debug" => self.forge_debug(p),
             "vars.start" => self.vars_start(args(p)?),
             "vars.at" => self.vars_at(args(p)?),
             "vars.stop" => self.vars_stop(args(p)?),
@@ -164,8 +183,8 @@ impl Studio {
             "fuzzers.run" => self.fuzzers_run(args(p)?),
             "analysers.status" => out(self.analysers_status()),
             "analysers.run" => self.analysers_run(args(p)?),
-            "contracts.list" => self.contracts_list(),
-            "contracts.graph" => self.contracts_graph(),
+            "contracts.list" => self.contracts_list(args(p)?),
+            "contracts.graph" => self.contracts_graph(args(p)?),
             "challenge.list" => out(challenge::list()),
             "challenge.open" => self.challenge_open(args(p)?),
             "challenge.reset" => self.challenge_reset(args(p)?),
@@ -228,7 +247,17 @@ impl Studio {
         self.jobs.kill_all();
         self.ptys.kill_all();
         self.lsp.stop();
-        self.vars_forget();
+        self.forget_project();
+    }
+
+    /// What belongs to the project that was open. Another may have the same names.
+    pub(crate) fn forget_project(&self) {
+        self.vars.stop();
+        self.forget_aside();
+        *self.kept.lock().unwrap() = Default::default();
+        *self.config.lock().unwrap() = None;
+        *self.traces.lock().unwrap() = Default::default();
+        *self.early.lock().unwrap() = None;
     }
 }
 

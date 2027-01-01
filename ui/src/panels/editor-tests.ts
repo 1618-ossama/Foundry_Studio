@@ -1,7 +1,7 @@
 // The tests of a Solidity file: where they are, found in its text, and how they last ended.
 import { outline } from '../lib/solidity'
 import type { TestRun } from '../store'
-import { parseResult, testedNothing, untested, untestedText, type Status } from './tests-model'
+import { parseResult, testedNothing, untested, untestedText, type Status, type Test } from './tests-model'
 
 export interface TestFunction { name: string; line: number; endLine: number }
 export interface TestContract extends TestFunction { tests: TestFunction[] }
@@ -15,7 +15,7 @@ export const findTests = (text: string): TestContract[] => outline(text).flatMap
   return tests.length ? [{ name: c.name, line: c.line, endLine: c.endLine, tests }] : []
 })
 
-export interface Outcome { status: Status; reason?: string; /** Why this pass says nothing, if so. */ nothing?: string; opts: Record<string, unknown> }
+export interface Outcome { test: Test; status: Status; reason?: string; /** Why this pass says nothing, if so. */ nothing?: string; opts: Record<string, unknown> }
 
 /** By `Contract.function`, what the latest run that had it says about the tests of the file at `path`. */
 export function outcomes(runs: TestRun[], path: string): Map<string, Outcome> {
@@ -27,7 +27,7 @@ export function outcomes(runs: TestRun[], path: string): Map<string, Outcome> {
       for (const t of suite.tests) {
         const key = `${suite.contract}.${t.fn}`
         // Several rows can stand for one function; any failure counts.
-        if (!here.has(key) || t.status === 'Failure') here.set(key, { status: t.status, reason: t.reason, nothing: testedNothing(t) ? untestedText(untested(t)!) : undefined, opts: run.opts })
+        if (!here.has(key) || t.status === 'Failure') here.set(key, { test: t, status: t.status, reason: t.reason, nothing: testedNothing(t) ? untestedText(untested(t)!) : undefined, opts: run.opts })
       }
       for (const [key, o] of here) if (!found.has(key)) found.set(key, o)
     }

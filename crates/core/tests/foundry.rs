@@ -1,6 +1,7 @@
 //! End-to-end tests against real Foundry binaries. They fail (not skip) if Foundry is missing.
 
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use studio_core::{Config, Studio, StudioError};
@@ -57,9 +58,9 @@ fn build_test_and_inspect() {
     assert!(!vault["sourceMap"].as_str().unwrap().is_empty());
     // The debugger's source for constructors.
     assert!(!vault["creationSourceMap"].as_str().unwrap().is_empty());
-    assert!(list["cheatcodes"].as_array().unwrap().iter().any(|f| f["name"] == "prank"));
+    assert!(list["cheatcodes"]["abi"].as_array().unwrap().iter().any(|f| f["name"] == "prank"));
 
-    let g = s.call("contracts.graph", Value::Null).unwrap();
+    let g = s.call("contracts.graph", json!({ "tests": true })).unwrap();
     let has =
         |from: &str, to: &str, kind: &str| {
             g["edges"].as_array().unwrap().iter().any(|e| {
@@ -67,9 +68,12 @@ fn build_test_and_inspect() {
             })
         };
     assert!(has(":VaultTest", ":Test", "inherits"), "{:#}", g["edges"]);
-    assert!(has(":Deploy", ":Vault", "creates") && has(":VaultTest", ":Vault", "references"), "{:#}", g["edges"]);
-
+    // As it is written, though Forge puts a helper in place of `new Vault()` in a test.
+    assert!(has(":Deploy", ":Vault", "creates") && has(":VaultTest", ":Vault", "creates"), "{:#}", g["edges"]);
     assert!(!g.to_string().contains("VmContractHelper"));
+    let ids =
+        |g: &Value| g["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(ids(&s.call("contracts.graph", Value::Null).unwrap()), ["src/Vault.sol:Vault"]);
 
     let t = s.call("forge.test", json!({ "invariantRuns": 4, "invariantDepth": 8, "fuzzRuns": 32 })).unwrap();
     let suite = &t["test/Vault.t.sol:VaultTest"]["test_results"];
@@ -463,9 +467,13 @@ fn debugs_a_failing_test() {
 
     let e = debug("KindsTest", Some("^nope$"), None).unwrap_err();
     assert!(e.to_string().contains("no tests match"), "{e}");
-    let left = std::fs::read_dir(dir.path().join("data"))
-        .map(|d| d.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("scratch-")).count());
-    assert_eq!(left.unwrap_or(0), 0, "dumps are removed");
+    let left = || {
+        let names = std::fs::read_dir(dir.path().join("data")).unwrap().flatten().map(|e| e.file_name().into_string().unwrap());
+        names.filter(|n| n.starts_with("scratch-")).collect::<Vec<_>>()
+    };
+    assert!(left().len() == 1 && left()[0].ends_with("-aside"), "dumps are removed: {:?}", left());
+    s.call("project.close", Value::Null).unwrap();
+    assert!(left().is_empty(), "what was compiled for the debugger goes with the project");
 }
 
 #[test]
@@ -946,6 +954,8 @@ fn a_replay_for_the_debugger_leaves_nothing_behind() {
     let d = debug().unwrap();
     assert!(d["trace"]["structLogs"].as_array().unwrap().len() > 5);
     assert!(!file.exists());
+    // Without its source there is nothing to show of it, neither in this run nor in the project's build.
+    assert!(!d["artifacts"].to_string().contains("StudioReplay") && !dir.path().join("p/out/StudioReplay.t.sol").exists());
     // A file of the user's by that name is left alone.
     std::fs::write(&file, "// mine\n").unwrap();
     assert!(debug().unwrap_err().to_string().contains("exists"));
@@ -1391,29 +1401,262 @@ fn a_hostile_project_can_be_opened_and_searched() {
     assert!(started.elapsed() < Duration::from_secs(5));
 }
 
-/// The app needs the AST and storage layout in every artifact, whichever command compiled it last.
-#[test]
-fn every_run_leaves_complete_artifacts() {
+/// Every file below `dir`, with the time it was written.
+fn written(dir: &std::path::Path, out: &mut std::collections::BTreeMap<PathBuf, std::time::SystemTime>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        match e.file_type().unwrap().is_dir() {
+            true => written(&e.path(), out),
+            false => drop(out.insert(e.path(), e.metadata().unwrap().modified().unwrap())),
+        }
+    }
+}
+
+/// Whichever command compiled a file last, the next build has nothing to do, and the app finds all that it needs.
+fn leaves_no_work(runs: &[(&str, Value)]) {
     let (s, _, dir) = studio();
     open(&s, &dir, "starter");
     s.call("forge.build", json!({})).unwrap();
-    let vault = dir.path().join("p/src/Vault.sol");
-    let complete_after = |what: &str, method: &str, params: Value| {
-        let text = std::fs::read_to_string(&vault).unwrap();
-        std::fs::write(&vault, format!("{text}// {what}\n")).unwrap();
-        s.call(method, params).unwrap();
-        let v: Value = serde_json::from_slice(&std::fs::read(dir.path().join("p/out/Vault.sol/Vault.json")).unwrap()).unwrap();
-        assert!(v["ast"].is_object() && v["storageLayout"].is_object(), "after {what}");
-    };
-    complete_after("test", "forge.test", json!({ "matchContract": "^VaultTest$" }));
-    complete_after("debug", "forge.debug", json!({ "matchContract": "^VaultTest$", "matchTest": "^test_DepositUpdatesBalance" }));
-    complete_after("mutate", "forge.mutate", json!({ "files": ["script/Deploy.s.sol"], "matchContract": "^VaultTest$" }));
-    let campaign = json!({ "kind": "invariant", "contract": "VaultInvariants", "test": "invariant_Solvent", "matchContract": "^VaultInvariants$",
-        "matchTest": "^invariant_", "seconds": 6, "runs": 3, "workers": 1, "corpus": true });
-    complete_after("campaign", "campaign.run", campaign);
-    if let Some(solver) = s.call("symbolic.solvers", Value::Null).unwrap()[0]["name"].as_str() {
-        complete_after("symbolic", "forge.symbolic", json!({ "solver": solver, "matchTest": "^check_" }));
+    let (vault, out) = (dir.path().join("p/src/Vault.sol"), dir.path().join("p/out"));
+    for (method, params) in runs {
+        // Once with everything built, and once with a change that the run is the first to compile.
+        for change in [false, true] {
+            if change {
+                let text = std::fs::read_to_string(&vault).unwrap();
+                std::fs::write(&vault, format!("{text}// {method}\n")).unwrap();
+            }
+            s.call(method, params.clone()).unwrap();
+            let v: Value = serde_json::from_slice(&std::fs::read(out.join("Vault.sol/Vault.json")).unwrap()).unwrap();
+            assert!(v["storageLayout"].is_object() && v.get("ast").is_none(), "after {method} {params}");
+            let (mut before, mut now) = Default::default();
+            written(&out, &mut before);
+            assert_eq!(s.call("forge.build", json!({})).unwrap()["ok"], true);
+            written(&out, &mut now);
+            let new: Vec<_> = now.iter().filter(|(p, at)| before.get(*p) != Some(at)).collect();
+            // A run of some tests leaves the files it does not need to the next build, if what they use has changed.
+            assert!(change || new.is_empty() && before.len() == now.len(), "after {method} {params}: {new:#?}");
+        }
     }
+}
+
+#[test]
+fn no_run_gives_the_next_build_work() {
+    let one = json!({ "matchContract": "^VaultTest$", "matchTest": "^test_DepositUpdatesBalance" });
+    let with = |k: &str, v: Value| {
+        let mut o = one.clone();
+        o[k] = v;
+        o
+    };
+    leaves_no_work(&[
+        ("forge.test", json!({ "matchContract": "^VaultTest$" })),
+        ("forge.test", json!({ "optimizerRuns": 1, "evmVersion": "paris" })),
+        ("forge.debug", one.clone()),
+        ("forge.debug", with("plain", json!(true))),
+        ("vars.start", with("id", json!(1))),
+        ("forge.gas", json!({})),
+        ("forge.gas", json!({ "viaIr": true })),
+        ("forge.coverage", json!({})),
+    ]);
+}
+
+#[test]
+fn no_longer_run_does_either() {
+    let (s, ..) = studio();
+    let mut runs = vec![
+        ("forge.mutate", json!({ "files": ["script/Deploy.s.sol"], "matchContract": "^VaultTest$" })),
+        (
+            "campaign.run",
+            json!({ "kind": "invariant", "contract": "VaultInvariants", "test": "invariant_Solvent", "matchContract": "^VaultInvariants$",
+                "matchTest": "^invariant_", "seconds": 6, "runs": 3, "workers": 1, "corpus": true }),
+        ),
+    ];
+    if let Some(solver) = s.call("symbolic.solvers", Value::Null).unwrap()[0]["name"].as_str() {
+        runs.push(("forge.symbolic", json!({ "solver": solver, "matchTest": "^check_" })));
+    }
+    leaves_no_work(&runs);
+}
+
+/// What a debug run has to compile: only the test, which is needed as the compiler sees it.
+#[test]
+fn a_debug_run_begins_with_what_is_built() {
+    let (s, _, dir) = studio();
+    open(&s, &dir, "starter");
+    let p = dir.path().join("p");
+    s.call("forge.build", json!({})).unwrap();
+    let debug = |extra: Value| {
+        let mut o = json!({ "matchContract": "^VaultTest$", "matchTest": "^test_DepositUpdatesBalance" });
+        o.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        s.call("forge.debug", o).unwrap()
+    };
+    let place = |name: &str| {
+        let below = |d: PathBuf| std::fs::read_dir(d).unwrap().flatten().map(|e| e.path());
+        let named = |p: &PathBuf, part: &str| p.file_name().unwrap().to_string_lossy().contains(part);
+        let aside = below(dir.path().join("data")).find(|p| named(p, "-aside")).unwrap();
+        below(aside).flat_map(below).find(|p| named(p, name)).unwrap()
+    };
+    let compiled = |name: &str, like: &std::path::Path| {
+        let place = place(name);
+        let (mut ours, mut there) = Default::default();
+        written(&place.join("out"), &mut there);
+        written(like, &mut ours);
+        let at = |f: &PathBuf| ours.get(&like.join(f.strip_prefix(place.join("out")).unwrap()));
+        let new = there.iter().filter(|(f, when)| at(f) != Some(when)).map(|(f, _)| f.strip_prefix(place.join("out")).unwrap());
+        let mut folders: Vec<_> =
+            new.map(|f| f.components().next().unwrap().as_os_str().to_string_lossy().into_owned()).collect();
+        folders.dedup();
+        folders
+    };
+    let first = debug(json!({}));
+    assert_eq!(compiled("debug-own", &p.join("out")), ["Vault.t.sol", "build-info"]);
+
+    // What the page has is only named, and what it has of the project's build is the same here but for the test.
+    let list = s.call("contracts.list", json!({})).unwrap();
+    let keys =
+        |v: &Value| v["contracts"].as_array().unwrap().iter().map(|c| c["key"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let have = json!({ "contracts": keys(&list), "builds": list["builds"].as_object().unwrap().keys().collect::<Vec<_>>() });
+    let again = s.call("contracts.list", json!({ "have": have })).unwrap();
+    assert!(again["contracts"].as_array().unwrap().iter().eq(keys(&list).iter()), "{again:#}");
+    assert!(again["builds"].as_object().unwrap().values().all(Value::is_null), "{again:#}");
+    let run = debug(json!({ "have": have }));
+    let sent: Vec<_> = run["artifacts"]["contracts"].as_array().unwrap().iter().filter(|c| c.is_object()).collect();
+    assert!(!sent.is_empty() && sent.iter().all(|c| c["source"] == "test/Vault.t.sol"), "{sent:#?}");
+    // Nor are the tests and scripts that it has nothing to do with.
+    let names = |v: &Value| {
+        v["contracts"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>()
+    };
+    assert!(names(&first["artifacts"]).contains(&"Vault".into()) && !names(&first["artifacts"]).contains(&"Deploy".into()));
+
+    // Under other settings, from the run of the tests under the same ones.
+    s.call("forge.test", json!({ "optimizerRuns": 7 })).unwrap();
+    debug(json!({ "optimizerRuns": 7 }));
+    let settings = place("debug-settings-").file_name().unwrap().to_string_lossy().replace("debug-", "");
+    let of = place("debug-settings-").with_file_name(settings);
+    assert_eq!(compiled("debug-settings-", &of.join("out")), ["Vault.t.sol", "build-info"]);
+}
+
+#[test]
+fn another_project_does_not_wait_for_a_debug_run() {
+    let (s, events, dir) = studio();
+    s.call("project.create", json!({ "sample": "starter", "parent": dir.path(), "name": "other" })).unwrap();
+    open(&s, &dir, "starter");
+    let slow = "pragma solidity ^0.8.20;\ncontract SlowTest { function test_Slow() public pure { for (uint256 i; i < 700_000; i++) {} } }\n";
+    s.call("project.write", json!({ "path": "test/Slow.t.sol", "content": slow })).unwrap();
+    let at_work = || events.lock().unwrap().iter().any(|(t, v)| t == "job:start" && v["args"].to_string().contains("--dump"));
+    let (s2, start) = (s.clone(), Instant::now());
+    let run = std::thread::spawn(move || {
+        (s2.call("forge.debug", json!({ "matchContract": "^SlowTest$", "matchTest": "^test_Slow" })), start.elapsed())
+    });
+    while !at_work() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let start = Instant::now();
+    s.call("project.open", json!({ "path": dir.path().join("other") })).unwrap();
+    s.call("contracts.list", json!({})).unwrap();
+    let opened = start.elapsed();
+    let other =
+        s.call("forge.debug", json!({ "matchContract": "^VaultTest$", "matchTest": "^test_DepositUpdatesBalance" })).unwrap();
+    assert!(other["artifacts"].to_string().contains("VaultTest"));
+    let (_, took) = run.join().unwrap();
+    assert!(opened < took / 2, "opened after {opened:?}, the run took {took:?}");
+}
+
+/// A run that was still being recorded when another project was opened says nothing about that one.
+#[test]
+fn a_run_recorded_early_belongs_to_its_project() {
+    let (s, events, dir) = studio();
+    s.call("project.create", json!({ "sample": "starter", "parent": dir.path(), "name": "other" })).unwrap();
+    open(&s, &dir, "starter");
+    for (project, sum) in [("p", 2), ("other", 3)] {
+        let code = format!("pragma solidity ^0.8.20;\ncontract SumTest {{ function test_Sum() public pure {{ assert(uint256(1) + 1 == {sum}); }} }}\n");
+        std::fs::write(dir.path().join(project).join("test/Sum.t.sol"), code).unwrap();
+    }
+    let ask = json!({ "matchContract": "^SumTest$", "matchTest": "^test_Sum" });
+    let (s2, mut early) = (s.clone(), ask.clone());
+    early["early"] = json!(true);
+    let run = std::thread::spawn(move || s2.call("forge.debug", early));
+    while !events.lock().unwrap().iter().any(|(t, v)| t == "job:start" && v["args"].to_string().contains("--dump")) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    s.call("project.open", json!({ "path": dir.path().join("other") })).unwrap();
+    let _ = run.join().unwrap();
+    assert_eq!(s.call("forge.debug", ask).unwrap()["trace"]["failed"], true);
+}
+
+/// The debugger can have a run recorded before anybody asks for it. It is only used if the same would happen again.
+#[test]
+fn a_run_recorded_early_is_used_unless_something_has_changed() {
+    let (s, events, dir) = studio();
+    open(&s, &dir, "starter");
+    let test = |sum: u32| {
+        let code = format!("// SPDX-License-Identifier: MIT\npragma solidity ^0.8.20;\nimport {{Test}} from \"forge-std/Test.sol\";\ncontract SumTest is Test {{ function test_Sum() public pure {{ assertEq(uint256(1) + 1, {sum}); }} }}\n");
+        std::fs::write(dir.path().join("p/test/Sum.t.sol"), code).unwrap();
+    };
+    test(3);
+    let ask = |more: Value| {
+        let mut o = json!({ "matchContract": "^SumTest$", "matchTest": r"^test_Sum\(" });
+        o.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        s.call("forge.debug", o)
+    };
+    let runs = || {
+        let all = events.lock().unwrap();
+        all.iter().filter(|(t, v)| t == "job:start" && v["args"].as_array().unwrap().contains(&json!("--debug"))).count()
+    };
+    assert_eq!(ask(json!({ "early": true })).unwrap(), Value::Null);
+    assert_eq!(runs(), 1);
+    let early = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(t, v)| t == "job:start" && v["set"].as_array().unwrap().contains(&json!("STUDIO_EARLY")))
+        .count();
+    assert_eq!(early, 1, "the page can tell it from others, to stop it");
+    let first = ask(json!({})).unwrap();
+    assert_eq!((runs(), &first["trace"]["failed"]), (1, &json!(true)), "nothing had to run again");
+    assert!(first["artifacts"]["contracts"].as_array().unwrap().iter().any(|c| c["name"] == "SumTest"));
+    // Another run of the same test is another question.
+    ask(json!({ "phase": 0 })).unwrap();
+    assert_eq!(runs(), 2);
+
+    // Changed by another program, of which the app has not heard.
+    std::thread::sleep(Duration::from_millis(5));
+    test(2);
+    assert_eq!((&ask(json!({})).unwrap()["trace"]["failed"], runs()), (&json!(false), 3));
+    ask(json!({ "early": true })).unwrap();
+    let config = dir.path().join("p/foundry.toml");
+    std::fs::write(&config, format!("{}\n# changed\n", std::fs::read_to_string(&config).unwrap())).unwrap();
+    ask(json!({})).unwrap();
+    assert_eq!(runs(), 5, "the settings may mean something else now");
+
+    // Nobody has asked for it, so it does not ask a node for anything, either.
+    assert_eq!(ask(json!({ "early": true, "forkUrl": "http://127.0.0.1:1" })).unwrap_err().kind(), "cancelled");
+    assert_eq!(runs(), 5);
+}
+
+/// A test that looks into `out` has to find what the run was compiled to, as it would with Forge alone.
+#[test]
+fn a_test_that_reads_artifacts_finds_those_of_its_run() {
+    let (s, _, dir) = studio();
+    open(&s, &dir, "starter");
+    let test = r#"// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+import {Test} from "forge-std/Test.sol";
+contract ReadsTest is Test {
+    function test_Runs() public view {
+        string memory json = vm.readFile(string.concat(vm.projectRoot(), "/out/Vault.sol/Vault.json"));
+        assertEq(vm.parseJsonUint(json, ".metadata.settings.optimizer.runs"), 7);
+    }
+}
+"#;
+    s.call("project.write", json!({ "path": "test/Reads.t.sol", "content": test })).unwrap();
+    s.call("forge.build", json!({})).unwrap();
+    let only = json!({ "matchContract": "^ReadsTest$", "optimizerRuns": 7 });
+    let r = s.call("forge.test", only.clone()).unwrap();
+    assert_eq!(r["test/Reads.t.sol:ReadsTest"]["test_results"]["test_Runs()"]["status"], "Success", "{r:#}");
+    assert_eq!(s.call("forge.debug", only).unwrap()["trace"]["failed"], false);
+    // With the project's own settings, also if it was not built since the last change.
+    let vault = dir.path().join("p/src/Vault.sol");
+    std::fs::write(&vault, format!("{}// changed\n", std::fs::read_to_string(&vault).unwrap())).unwrap();
+    let d = s.call("forge.debug", json!({ "matchContract": "^ReadsTest$" })).unwrap();
+    assert_eq!(d["trace"]["failed"], true, "the setting of the project is not 7");
 }
 
 const SURFACE: &str = r#"// SPDX-License-Identifier: MIT
@@ -1527,6 +1770,77 @@ fn the_attack_surface_follows_what_functions_do() {
 
 /// Patterns of OpenZeppelin's contracts that once were judged wrongly, reduced to their core. The
 /// library file stands for a dependency.
+/// The compiler is asked directly, and Forge where that is not possible: both see the same.
+#[test]
+fn the_diagram_and_the_surface_know_unusual_projects() {
+    let (s, events, dir) = studio();
+    open(&s, &dir, "starter");
+    let p = dir.path().join("p");
+    let write = |path: &str, text: &str| s.call("project.write", json!({ "path": path, "content": text })).unwrap();
+    let head = "// SPDX-License-Identifier: MIT\n";
+    let slow = || {
+        let all = events.lock().unwrap();
+        all.iter().filter(|(t, v)| t == "job:start" && v["args"].as_array().unwrap().contains(&json!("--ast"))).count()
+    };
+    let edges = |tests: bool| {
+        let g = s.call("contracts.graph", json!({ "tests": tests })).unwrap();
+        let name = |v: &Value| v.as_str().unwrap().rsplit(':').next().unwrap().to_string();
+        let mut all: Vec<String> = g["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| format!("{} {} {}", name(&e["from"]), e["kind"].as_str().unwrap(), name(&e["to"])))
+            .collect();
+        all.sort();
+        all
+    };
+    // Nothing is built yet.
+    assert_eq!(s.call("contracts.graph", json!({})).unwrap()["nodes"], json!([]));
+
+    // Names that are the same, or stand for something else, in files that no compiler can take together.
+    let old =
+        std::process::Command::new("forge").args(["build", "--offline", "--use", "0.8.30"]).current_dir(&p).output().unwrap();
+    let versions = if old.status.success() { ["=0.8.30", ">0.8.30"] } else { ["^0.8.20", "^0.8.20"] };
+    write("src/Old.sol", &format!("{head}pragma solidity {};\ncontract Store {{ uint256 public x; function set(uint256 v) external {{ x = v; }} }}\ncontract Keeper {{ Store public s = new Store(); }}\n", versions[0]));
+    write("src/New.sol", &format!("{head}pragma solidity {};\nimport {{Vault as Safe}} from \"./Vault.sol\";\ncontract store {{ struct Keeper {{ uint256 a; }} Keeper k; Safe safe; }}\ncontract Other is store {{ function go() external {{ k.a = 1; }} }}\n", versions[1]));
+    assert_eq!(s.call("forge.build", json!({})).unwrap()["ok"], true);
+    assert_eq!(edges(false), ["Keeper creates Store", "Other inherits store", "store references Vault"]);
+    assert!(edges(true).contains(&"VaultTest creates Vault".into()));
+    let surface = s.call("audit.surface", Value::Null).unwrap();
+    let set = surface.as_array().unwrap().iter().find(|c| c["name"] == "Store").unwrap()["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["signature"] == "set(uint256)")
+        .unwrap()
+        .clone();
+    assert_eq!((&set["line"], &set["writes"][0]["name"]), (&json!(3), &json!("x")));
+    assert_eq!(slow(), 0, "the compiler was asked directly");
+
+    // A library that is a link to somewhere else. The app does not read there, but Forge may.
+    let shared = dir.path().join("shared");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(
+        shared.join("S.sol"),
+        format!("{head}pragma solidity ^0.8.20;\nabstract contract Shared {{ uint256 y; function up() external {{ y++; }} }}\n"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&shared, p.join("lib/shared")).unwrap();
+    write("src/Uses.sol", &format!("{head}pragma solidity ^0.8.20;\nimport {{Shared}} from \"../lib/shared/S.sol\";\n\ncontract Uses is Shared {{\n    uint256 z;\n    function down() external {{ z--; }}\n}}\n"));
+    assert_eq!(s.call("forge.build", json!({})).unwrap()["ok"], true);
+    assert_eq!(edges(false), ["Keeper creates Store", "Other inherits store", "Uses inherits Shared", "store references Vault"]);
+    assert!(slow() > 0 && edges(true).contains(&"VaultTest creates Vault".into()));
+    let surface = s.call("audit.surface", Value::Null).unwrap();
+    let uses = surface.as_array().unwrap().iter().find(|c| c["name"] == "Uses").unwrap();
+    let down = uses["entries"].as_array().unwrap().iter().find(|e| e["signature"] == "down()").unwrap();
+    assert_eq!((&down["file"], &down["line"], &down["writes"][0]["name"]), (&json!("src/Uses.sol"), &json!(7), &json!("z")));
+
+    // What does not compile has no trees, and the reason is said.
+    write("src/Uses.sol", "contract Broken {");
+    let e = s.call("contracts.graph", json!({})).unwrap_err();
+    assert!(e.to_json().to_string().contains("src/Uses.sol"), "{e:?}");
+}
+
 const PATTERNS_LIB: &str = r#"// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 library Pay {

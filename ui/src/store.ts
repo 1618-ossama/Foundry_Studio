@@ -1,13 +1,14 @@
 import type { Hex } from 'viem'
 import { create } from 'zustand'
-import { call, confirmation, connectEvents, guardClose, on, quit, trust, type Consent } from './backend'
+import { call, confirmation, connectEvents, guardClose, on, quit, request, trust, type Consent } from './backend'
 import labs from './lab/artifacts.json'
 import accounts from './lab/accounts.json'
 import { buildText, type LastBuild } from './lib/build-state'
+import { completed, have, type Build, type Built, type Sent } from './lib/built'
 import { errText } from './lib/format'
 import { add, type Message, type MessageKind, type Toast } from './lib/messages'
 import { append } from './lib/tail'
-import { declaration, type Edit } from './lib/evm'
+import { declaration } from './lib/evm'
 import type { Contract, TxRequest } from './types'
 
 export interface Project { root: string; name: string; src: string; test: string }
@@ -16,8 +17,6 @@ export interface Power { kind: string; value: string }
 export interface TrustStatus { root: string; trusted: boolean; powers: Power[] }
 export interface Label { name: string; /** Artifact name. */ contract?: string; /** It is the built-in version, which a project contract may share its name with. */ lab?: boolean; /** The user set it, so recognising the code does not replace it. */ kept?: boolean }
 export interface Diagnostic { severity: string; code?: string; message: string; formatted?: string; file?: string; line?: number; column?: number; /** In bytes. */ length?: number }
-/** One compiler run: its source indices, and the edits forge made to those files before compiling. */
-export interface Build { files: Record<string, string>; edits: Record<string, Edit[]> }
 /** A node the app did not start. `test` is what its client says: Anvil, Hardhat or Ganache. */
 export interface Attached { id: number; chainId: number | null; client: string; host: string; test: boolean }
 export interface NodeStatus { running: boolean; managed: boolean; url: string | null; config: Record<string, unknown> | null; attached?: Attached | null }
@@ -40,8 +39,10 @@ export interface Unconfirmed extends Omit<Attached, 'id'> {
 export type SendQuestion = Unconfirmed & { seq: number; answer: (c: Consent | null) => void }
 export interface Job { id: number; tool: string; args: string[]; /** Names of the settings it got through its environment. */ set?: string[]; lines: { stream: string; line: string }[]; /** Earlier lines that were not kept. */ skipped?: number; code?: number; cancelled?: boolean; ms?: number }
 /** What the app asks Forge for itself, before it does what the user wants. */
-export const isHelper = (j: Job) => j.tool === 'forge' && /^(config --json$|test --list --json( |$))/.test(j.args.join(' '))
-export interface TestRun { at: number; label: string; opts: Record<string, unknown>; ms: number; result: Record<string, any> }
+export const isHelper = (j: Job) => isEarly(j) || (j.tool === 'forge' && /^(config --json$|test --list --json( |$))/.test(j.args.join(' ')))
+/** A debug run that nobody has asked for yet. How it ends is of no interest. */
+export const isEarly = (j: Job) => !!j.set?.includes('STUDIO_EARLY')
+export interface TestRun { at: number; label: string; opts: Record<string, unknown>; ms: number; result: Record<string, any>; /** By which the core finds the calls of its tests, as long as it is the last run. */ traces?: number }
 /** What the debugger shows: a mined transaction, a simulated call, bare bytecode, or a Forge test. */
 export type DebugTarget =
   /** `end`: of a trace too long to show whole, the end, which a failed one shows anyway. */
@@ -86,6 +87,8 @@ interface State {
   debugTarget: DebugTarget | null
   reveal: { path: string; line: number; at: number } | null
   workspace: Workspace
+  /** The panels that can be seen. Others run on, and need not show what is new before that. */
+  shown: string[]
   focusPanel: { id: string; at: number } | null
   /** Files with unsaved edits, reported by the editor. */
   unsaved: string[]
@@ -132,6 +135,7 @@ export const useStore = create<State>(() => ({
   debugTarget: null,
   reveal: null,
   workspace: 'develop',
+  shown: [],
   focusPanel: null,
   unsaved: [],
   leaving: null,
@@ -236,12 +240,15 @@ export function lookAgain() {
 
 export const refreshFiles = () => set((s) => ({ fsVersion: s.fsVersion + 1 }))
 
-export interface Artifacts { contracts: Contract[]; builds: Record<string, Build>; cheatcodes: Contract['abi'] | null }
+/** Reads what the last build or test run has compiled. If that is what is here already, nothing is drawn anew. */
 export async function loadContracts() {
-  adoptContracts(await call<Artifacts>('contracts.list'))
+  const had = get(), sent = await call<Sent>('contracts.list', { have: have(had) })
+  // Another project has been opened meanwhile.
+  if (get().project?.root === had.project?.root) adoptContracts(completed(sent, had))
 }
-export function adoptContracts(r: Artifacts) {
-  set({ contracts: r.contracts, builds: r.builds, cheatcodes: r.cheatcodes && ({ name: 'vm', abi: r.cheatcodes } as Contract) })
+export function adoptContracts({ contracts, builds, cheatcodes }: Built) {
+  const now = get()
+  if (contracts !== now.contracts || builds !== now.builds || cheatcodes !== now.cheatcodes) set({ contracts, builds, cheatcodes })
 }
 
 /** Lets the editor save on behalf of the unsaved-changes dialog without the store importing it. */
@@ -345,17 +352,12 @@ export const closeProject = () => leave('Close the project', async () => {
 /** Automatic builds are not asked for, so they do not put the question of trust either. */
 export async function build(force = false, automatic = false): Promise<boolean> {
   if (get().building) return false
-  // What it may do can be unknown because Forge is missing. The build then says so.
-  if (automatic && (await readTrust())?.trusted === false) {
-    toast('note', 'Saved, not built: you have not said that you trust this project. Press Build to decide.', undefined, undefined, 'build')
-    return false
-  }
   if (!automatic) refused = 0 // whoever presses Build wants to be asked
   const root = get().project?.root
   const started = Date.now()
   set({ building: true })
   try {
-    const { ok, diagnostics } = await call<{ ok: boolean; diagnostics: Diagnostic[] }>('forge.build', { force })
+    const { ok, diagnostics } = await (automatic ? request : call)<{ ok: boolean; diagnostics: Diagnostic[] }>('forge.build', { force })
     if (get().project?.root !== root) return false
     const at = Date.now(), ms = at - Math.max(started, agreed)
     const error = diagnostics.find((d) => d.severity === 'error')
@@ -375,6 +377,11 @@ export async function build(force = false, automatic = false): Promise<boolean> 
   } catch (e) {
     if (get().project?.root !== root) return false
     const { kind, detail } = e as { kind?: string; detail?: string }
+    if (kind === 'untrusted' && automatic) {
+      set({ trust: (e as { data?: unknown }).data as TrustStatus })
+      toast('note', 'Saved, not built: you have not said that you trust this project. Press Build to decide.', undefined, undefined, 'build')
+      return false
+    }
     // Stopped or not allowed: what the build before it found still holds.
     if (kind !== 'cancelled' && kind !== 'untrusted') set({ diagnostics: [], lastBuild: { state: 'failed', at: Date.now(), message: errText(e), detail, kind } })
     showFailure(e, 'build')
@@ -406,7 +413,7 @@ export async function boot() {
   )
   on('job:exit', ({ id, ...rest }) => set((s) => ({
     // A helper that did its work would only push out runs that somebody may look for.
-    jobs: s.jobs.filter((j) => j.id !== id || rest.code !== 0 || !isHelper(j)).map((j) => (j.id === id ? { ...j, ...rest } : j)),
+    jobs: s.jobs.filter((j) => j.id !== id || !(isEarly(j) || (rest.code === 0 && isHelper(j)))).map((j) => (j.id === id ? { ...j, ...rest } : j)),
   })))
   // A busy node logs thousands of lines a second, each an event of its own.
   let logged: string[] = []

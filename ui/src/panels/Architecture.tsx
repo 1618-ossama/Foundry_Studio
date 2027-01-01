@@ -3,16 +3,10 @@ import { call } from '../backend'
 import { Graph, type GEdge, type GNode } from '../components/Graph'
 import { Button, Check, Empty, ErrorBox, Input, Toolbar } from '../components/ui'
 import { errText } from '../lib/format'
-import { byteRangeToLines, originalOffset } from '../lib/evm'
-import { build, get, openFile, openPanel, set, useStore } from '../store'
+import { byteRangeToLines } from '../lib/evm'
+import { build, openFile, openPanel, set, useStore } from '../store'
+import { diagram, type ANode, type Diagram, type Kind, type Member, type Relation } from './arch-model'
 import './Architecture.css'
-
-interface Member { name: string; visibility: string | null; mutability: string | null; type: string | null; src: string }
-type Kind = 'contract' | 'abstract' | 'interface' | 'library'
-type Relation = 'inherits' | 'creates' | 'uses' | 'references'
-interface ANode { id: string; name: string; source: string; build: string; src: string; kind: Kind; dependency: boolean; functions: Member[]; variables: Member[]; events: Member[]; errors: Member[]; modifiers: Member[] }
-interface AEdge { from: string; to: string; kind: Relation }
-interface Data { nodes: ANode[]; edges: AEdge[] }
 
 const TONE: Record<Kind, NonNullable<GNode['tone']>> = { contract: 'blue', abstract: 'yellow', interface: 'aqua', library: 'magenta' }
 const EDGE: Record<Relation, Pick<GEdge, 'tone' | 'dashed'>> = { inherits: { tone: 'blue' }, creates: { tone: 'aqua' }, uses: { tone: 'aqua', dashed: true }, references: { tone: 'muted', dashed: true } }
@@ -24,8 +18,11 @@ export default function Architecture() {
   const project = useStore((s) => s.project)
   const contracts = useStore((s) => s.contracts)
   const building = useStore((s) => s.building)
-  const [data, setData] = useState<Data | null>(null)
+  const strange = useStore((s) => s.trust?.trusted === false)
+  const shown = useStore((s) => s.shown.includes('architecture'))
+  const [data, setData] = useState<Diagram | null>(null)
   const [error, setError] = useState('')
+  const [drawing, setDrawing] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [tests, setTests] = useState(false)
   const [deps, setDeps] = useState(false)
@@ -37,12 +34,14 @@ export default function Architecture() {
     setSelected(null)
   }, [project?.root])
   useEffect(() => {
-    if (!project) return
+    // The compiler draws it, which a project that is not trusted does not cause by being looked at.
+    if (!project || !shown || strange) return
     let live = true
     setError('')
-    call<Data>('contracts.graph').then((d) => live && setData(d), (e) => live && setError(errText(e)))
+    setDrawing(true)
+    diagram(tests).then((d) => live && setData(d), (e) => live && setError(errText(e))).finally(() => live && setDrawing(false))
     return () => void (live = false)
-  }, [project?.root, contracts, attempt])
+  }, [project?.root, contracts, attempt, shown, strange, tests])
 
   const view = useMemo(() => {
     const scope = data?.nodes.filter((n) => (tests || !isTest(n)) && (deps || !n.dependency)) ?? []
@@ -65,8 +64,8 @@ export default function Architecture() {
 
   if (!project) return <Empty icon="graph" title="No project open"><p>Open a project to see how its contracts relate.</p><Button kind="primary" icon="folder" onClick={() => openPanel('home', 'develop')}>Open a project</Button></Empty>
   if (error) return <div className="pad"><ErrorBox error={error} /><div className="row"><Button icon="refresh" onClick={() => setAttempt((n) => n + 1)}>Try again</Button></div></div>
-  if (!data) return <Empty title="Reading compiler output…" />
-  if (!data.nodes.length) return <Empty icon="graph" title="Not built yet"><p>The diagram is drawn from the compiler output.</p><Button kind="primary" icon="layers" disabled={building} onClick={() => build()}>{building ? 'Building…' : 'Build'}</Button></Empty>
+  if (!data && !strange) return <Empty title="The compiler is reading the contracts…" />
+  if (!data?.nodes.length) return <Empty icon="graph" title="Not built yet"><p>The diagram is drawn from the compiler output.</p><Button kind="primary" icon="layers" disabled={building} onClick={() => build()}>{building ? 'Building…' : 'Build'}</Button></Empty>
 
   const current = view.nodes.find((n) => n.id === selected)
   const near = new Set(current ? [current.id, ...view.edges.flatMap((e) => (e.from === current.id ? [e.to] : e.to === current.id ? [e.from] : []))] : [])
@@ -85,6 +84,7 @@ export default function Architecture() {
         <Input aria-label="Filter contracts" placeholder="Filter contracts" value={filter} onValue={setFilter} style={{ flex: '1 1 140px', width: 'auto', maxWidth: 260 }} onKeyDown={(e) => e.key === 'Enter' && view.first && setSelected(view.first)} />
         <Check checked={tests} onValue={setTests}>Tests and scripts</Check>
         <Check checked={deps} onValue={setDeps}>Dependencies</Check>
+        {drawing && <span className="spinner" role="status" aria-label="Reading the contracts" />}
       </Toolbar>
       <div className="arch-legend" aria-label="Legend">
         {(Object.keys(EDGE) as Relation[]).map((k) => <span key={k}><i className={`arch-line arch-${k}`} />{k}</span>)}
@@ -102,11 +102,10 @@ export default function Architecture() {
   )
 }
 
-function Details({ node, data, onSelect, onClose }: { node: ANode; data: Data; onSelect: (n: ANode) => void; onClose: () => void }) {
+function Details({ node, data, onSelect, onClose }: { node: ANode; data: Diagram; onSelect: (n: ANode) => void; onClose: () => void }) {
   const open = async (src: string) => {
-    const [start, , file] = src.split(':').map(Number)
     const text = await call<string>('project.read', { path: node.source })
-    openFile(node.source, byteRangeToLines(text, originalOffset(start, get().builds[node.build]?.edits[file]), 0).start.line)
+    openFile(node.source, byteRangeToLines(text, parseInt(src), 0).start.line)
   }
   const relations = (dir: 'from' | 'to') => {
     const other = dir === 'from' ? 'to' : 'from'

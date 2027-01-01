@@ -55,7 +55,7 @@ impl Studio {
             args.extend(v.map(|v| format!("--symbolic-{flag}={v}")));
         }
         args.extend(p.opts.args()?);
-        let o = self.forge(args, &p.opts.env())?;
+        let o = self.forge(args, &[p.opts.env(), self.beside(&p.opts)?].concat())?;
         json_from(&o.stdout).filter(Value::is_object).ok_or_else(|| o.failure("forge test --symbolic"))
     }
 }

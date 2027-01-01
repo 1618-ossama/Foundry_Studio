@@ -480,8 +480,8 @@ impl Studio {
     ) -> String {
         let mut all = Vec::new();
         let mut buf = vec![0; 64 * 1024];
-        // Up to where lines have been handed to `seen`, and to the page.
-        let (mut read, mut reported) = (0, 0);
+        // Up to where there are whole lines, where these have been handed to `seen`, and where to the page.
+        let (mut whole, mut read, mut reported) = (0, 0, 0);
         let (mut last, mut sent) = (None, None::<Instant>);
         loop {
             let over = ended.load(Ordering::Relaxed) && last.get_or_insert_with(Instant::now).elapsed() > AFTER_END;
@@ -502,10 +502,11 @@ impl Studio {
                 flood();
                 return String::new();
             }
-            let end = if n == 0 { all.len() } else { all.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1) };
-            if echo && end > read {
-                strip_ansi(&String::from_utf8_lossy(&all[read..end])).lines().for_each(|l| seen(l.trim_end()));
-                read = end;
+            // Looked for only in what is new: the results of tests are one line of many megabytes.
+            whole = if n == 0 { all.len() } else { memchr::memrchr(b'\n', &buf[..n]).map_or(whole, |i| all.len() - n + i + 1) };
+            if echo && whole > read {
+                strip_ansi(&String::from_utf8_lossy(&all[read..whole])).lines().for_each(|l| seen(l.trim_end()));
+                read = whole;
             }
             if read > reported && (n == 0 || sent.is_none_or(|t| t.elapsed() >= PACE)) {
                 self.report(id, stream, &all[reported..read]);
@@ -720,6 +721,25 @@ mod tests {
         assert_eq!(events.iter().map(|e| e["lines"].as_array().unwrap().len()).collect::<Vec<_>>(), [1000, 2]);
         assert_eq!(events[1]["lines"], json!(["half", "next one"]));
         assert_eq!(*seen.lock().unwrap(), 1002);
+    }
+
+    /// The results of tests are one line. Looking through all of it again for each piece took longer than the tests.
+    #[test]
+    fn a_line_of_many_megabytes_is_read_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = listening(&dir);
+        let time = |pieces: usize| {
+            let all = vec![vec![b'x'; 64 * 1024]; pieces];
+            let from = Pieces(all.into(), std::fs::File::open("/dev/null").unwrap());
+            let start = Instant::now();
+            let read = s.pump(1, "stdout", from, false, &AtomicBool::new(false), &|| {}, &|_| {});
+            assert_eq!(read.len(), pieces * 64 * 1024);
+            start.elapsed()
+        };
+        time(100);
+        // Eight times as much. Read anew each time, it would take 64 times as long.
+        let (some, more) = (time(100), time(800));
+        assert!(more < some * 24 + Duration::from_millis(50), "6 MB in {some:?}, 52 MB in {more:?}");
     }
 
     #[test]

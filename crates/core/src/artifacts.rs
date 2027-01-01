@@ -1,42 +1,89 @@
-//! Reads compiler artifacts from the project's `out` directory.
+//! Reads compiler artifacts from a build's `out` directory.
+//!
+//! They are asked for after every build and every test run, and hardly any has changed then. So what was read is
+//! kept as long as its file stays the same, and the page says what it has: only the rest is sent.
 
 use crate::{Result, Studio};
+use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
 
+/// Where a build is: the artifacts, Forge's cache file, and what it noted about each compiler run.
+#[derive(Clone)]
+pub(crate) struct Output {
+    pub out: PathBuf,
+    pub cache: PathBuf,
+    pub infos: PathBuf,
+    /// The app's own, for some runs. What Forge's cache does not list there is no part of the last one.
+    pub aside: bool,
+}
+
+/// One compiled contract, without the compiler run it comes from, which its file does not say.
 pub(crate) struct Artifact {
     name: String,
     pub source: String,
-    pub json: Value,
-    /// Compiler run that produced it, see [`Artifacts::builds`].
-    pub build: String,
+    /// Of its source, within its compiler run.
+    id: Option<u64>,
+    pub compiler: Option<String>,
+    /// Another one if anything in the file is different.
+    hash: u64,
+    /// For the page. Of dependencies only the interface of the cheatcodes is needed.
+    json: Value,
 }
 
-pub(crate) struct Artifacts {
-    pub all: Vec<Artifact>,
-    /// Per compiler run: source index -> path, and the rewrites forge made before compiling.
-    /// Indices restart with every run, and an incremental build leaves artifacts from several, so
-    /// an index means nothing without its run.
-    pub builds: BTreeMap<String, Value>,
+/// A file as it was when it was read.
+type Seen<T> = (u64, SystemTime, T);
+
+/// What has been read, by file. Of files that are no artifacts it is known that they are none.
+#[derive(Default)]
+pub struct Kept {
+    artifacts: HashMap<PathBuf, Seen<Option<Arc<Artifact>>>>,
+    infos: HashMap<PathBuf, Seen<Arc<Value>>>,
+    runs: HashMap<PathBuf, Seen<Arc<HashMap<String, String>>>>,
+}
+
+impl Kept {
+    /// A copy need not be read, if the original was.
+    pub(crate) fn copied(&mut self, from: &Path, to: PathBuf) {
+        if let Some(seen) = self.artifacts.get(from).cloned() {
+            self.artifacts.insert(to, seen);
+        }
+    }
 }
 
 /// Artifact file (relative to `out`) -> id of the run that produced it, from forge's cache.
 fn build_ids(cache: &Path) -> HashMap<String, String> {
     let cache = read_json(cache).unwrap_or(Value::Null);
-    let mut ids = HashMap::new();
-    // files > source > artifacts > contract > version > profile > { path, build_id }
-    let values = |v: &Value| v.as_object().into_iter().flat_map(|o| o.values().cloned()).collect::<Vec<_>>();
-    for artifacts in values(&cache["files"]).iter().map(|f| f["artifacts"].clone()) {
-        for entry in values(&artifacts).iter().flat_map(values).flat_map(|v| values(&v)) {
-            if let (Some(path), Some(id)) = (entry["path"].as_str(), entry["build_id"].as_str()) {
-                ids.insert(path.to_string(), id.to_string());
-            }
-        }
+    artifacts_of(&cache).map(|a| (a.path.to_string(), a.build.to_string())).collect()
+}
+
+/// What Forge's cache says about one artifact.
+pub(crate) struct Entry<'a> {
+    pub source: &'a str,
+    pub version: &'a str,
+    /// Relative to `out`.
+    pub path: &'a str,
+    pub build: &'a str,
+}
+
+pub(crate) fn artifacts_of(cache: &Value) -> impl Iterator<Item = Entry<'_>> {
+    fn each(v: &Value) -> impl Iterator<Item = (&String, &Value)> {
+        v.as_object().into_iter().flatten()
     }
-    ids
+    // files > source > artifacts > contract > version > profile > { path, build_id }
+    each(&cache["files"]).flat_map(|(source, f)| {
+        each(&f["artifacts"]).flat_map(|(_, versions)| each(versions)).flat_map(move |(version, profiles)| {
+            each(profiles).filter_map(move |(_, a)| {
+                Some(Entry { source, version, path: a["path"].as_str()?, build: a["build_id"].as_str()? })
+            })
+        })
+    })
 }
 
 pub(crate) fn is_dependency(source: &str) -> bool {
@@ -48,17 +95,21 @@ pub(crate) fn is_dependency(source: &str) -> bool {
 const MAX_ARTIFACT: u64 = 64 << 20;
 const MAX_ENTRIES: usize = 50_000;
 
-fn read_json(path: &Path) -> Option<Value> {
+fn read(path: &Path) -> Option<Vec<u8>> {
     let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
     file.metadata().ok().filter(|m| m.is_file() && m.len() <= MAX_ARTIFACT)?;
     let mut text = Vec::new();
     file.take(MAX_ARTIFACT).read_to_end(&mut text).ok()?;
-    serde_json::from_slice(&text).ok()
+    Some(text)
 }
 
-fn walk(dir: &Path, depth: usize, left: &mut usize, out: &mut Vec<(PathBuf, Artifact)>) {
-    let Ok(rd) = dir.read_dir() else { return };
-    for e in rd.flatten() {
+pub(crate) fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_slice(&read(path)?).ok()
+}
+
+/// Every JSON file below `dir`, but for what Forge notes about compiler runs.
+fn walk(dir: &Path, depth: usize, left: &mut usize, found: &mut Vec<(PathBuf, u64, SystemTime)>) {
+    for e in dir.read_dir().into_iter().flatten().flatten() {
         if *left == 0 {
             return;
         }
@@ -67,196 +118,283 @@ fn walk(dir: &Path, depth: usize, left: &mut usize, out: &mut Vec<(PathBuf, Arti
         let Ok(kind) = e.file_type() else { continue };
         if kind.is_dir() {
             if e.file_name() != "build-info" && depth < 16 {
-                walk(&path, depth + 1, left, out);
+                walk(&path, depth + 1, left, found);
             }
-            continue;
+        } else if kind.is_file() && path.extension().is_some_and(|x| x == "json") {
+            if let Ok(m) = e.metadata() {
+                found.push((path, m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)));
+            }
         }
-        if !kind.is_file() || path.extension().is_none_or(|x| x != "json") {
-            continue;
+    }
+}
+
+/// The parts of an artifact that are used. The rest is passed over without being built up in memory.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Parts {
+    id: Option<u64>,
+    abi: Value,
+    bytecode: Code,
+    deployed_bytecode: Code,
+    method_identifiers: Value,
+    storage_layout: Value,
+    metadata: Metadata,
+    /// Only there if the project's settings ask for it.
+    ast: Root,
+}
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Root {
+    absolute_path: Option<String>,
+}
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Code {
+    object: Value,
+    source_map: Value,
+    link_references: Value,
+    immutable_references: Value,
+}
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Metadata {
+    compiler: Compiler,
+    settings: Settings,
+}
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Compiler {
+    version: Option<String>,
+}
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Settings {
+    /// The source and the name of the contract.
+    compilation_target: BTreeMap<String, String>,
+}
+
+/// What stands before each name that a source declares: `contract`, `interface` or `library`. Artifacts do not say it.
+fn kinds(text: &str) -> HashMap<&str, &'static str> {
+    const WORDS: [&str; 3] = ["contract", "interface", "library"];
+    let (b, mut out, mut before, mut i) = (text.as_bytes(), HashMap::new(), None, 0);
+    let after = |from: usize, mark: &[u8]| memchr::memmem::find(&b[from..], mark).map_or(b.len(), |n| from + n + mark.len());
+    while i < b.len() {
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'/') => i = after(i, b"\n"),
+            b'/' if b.get(i + 1) == Some(&b'*') => i = after(i + 2, b"*/"),
+            quote @ (b'"' | b'\'') => {
+                i += 1;
+                while i < b.len() && b[i] != quote && b[i] != b'\n' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+                before = None;
+            }
+            c if c.is_ascii_alphanumeric() || c == b'_' || c == b'$' => {
+                let start = i;
+                while b.get(i).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'$') {
+                    i += 1;
+                }
+                let word = &text[start..i];
+                if let Some(kind) = before.take() {
+                    out.insert(word, kind);
+                }
+                before = WORDS.into_iter().find(|w| *w == word);
+            }
+            c => {
+                if !c.is_ascii_whitespace() {
+                    before = None;
+                }
+                i += 1;
+            }
         }
-        let Some(json) = read_json(&path) else { continue };
-        let Some(source) = json["ast"]["absolutePath"].as_str().map(String::from) else { continue };
-        // Multi-compiler builds name files `Foo.0.8.20.json`.
-        let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let name = stem.split('.').next().unwrap_or(&stem).to_string();
-        out.push((path, Artifact { name, source, json, build: String::new() }));
+    }
+    out
+}
+
+fn read_artifact(path: &Path, root: &Path) -> Option<Artifact> {
+    let text = read(path)?;
+    let p: Parts = serde_json::from_slice(&text).ok()?;
+    // In sparse mode, Forge asks for nothing but the tree of a file it does not need. Several compilers name files
+    // `Foo.0.8.20.json`.
+    let bare = || Some((p.ast.absolute_path?, path.file_stem()?.to_str()?.split('.').next()?.to_string()));
+    let (source, name) = p.metadata.settings.compilation_target.into_iter().next().or_else(bare)?;
+    let mut hash = DefaultHasher::new();
+    text.hash(&mut hash);
+    let compiler = p.metadata.compiler.version;
+    let json = if !is_dependency(&source) {
+        let text = read(&root.join(&source)).unwrap_or_default();
+        json!({
+            "name": name,
+            "source": source,
+            "kind": std::str::from_utf8(&text).ok().and_then(|t| kinds(t).get(name.as_str()).copied()),
+            "test": source.ends_with(".t.sol") || source.ends_with(".s.sol"),
+            "abi": p.abi,
+            "bytecode": p.bytecode.object,
+            "linkReferences": p.bytecode.link_references,
+            "deployedBytecode": p.deployed_bytecode.object,
+            "sourceMap": p.deployed_bytecode.source_map,
+            "creationSourceMap": p.bytecode.source_map,
+            "immutables": p.deployed_bytecode.immutable_references,
+            "methods": p.method_identifiers,
+            "storageLayout": p.storage_layout,
+        })
+    } else if name == "Vm" && source.ends_with("/Vm.sol") {
+        json!({ "name": "vm", "abi": p.abi })
+    } else {
+        Value::Null
+    };
+    Some(Artifact { name, source, id: p.id, compiler, hash: hash.finish(), json })
+}
+
+/// Reads on several processors what has to be read: the first time, that is everything.
+fn read_all(paths: &[PathBuf], root: &Path) -> Vec<Option<Arc<Artifact>>> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let share = paths.len().div_ceil(threads).max(16);
+    std::thread::scope(|s| {
+        let parts: Vec<_> = paths
+            .chunks(share)
+            .map(|part| s.spawn(move || part.iter().map(|p| read_artifact(p, root).map(Arc::new)).collect::<Vec<_>>()))
+            .collect();
+        parts.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    })
+}
+
+/// What the page already has, by key.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Have {
+    contracts: HashSet<String>,
+    builds: HashSet<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct List {
+    have: Have,
+}
+
+/// The contracts of a build, with the run that each comes from.
+pub(crate) struct Artifacts {
+    pub all: Vec<(Arc<Artifact>, String)>,
+    /// Per compiler run: source index -> path, and the rewrites forge made before compiling.
+    /// Indices restart with every run, and an incremental build leaves artifacts from several, so
+    /// an index means nothing without its run.
+    builds: BTreeMap<String, Value>,
+}
+
+impl Artifacts {
+    /// For the page: what it has is only named.
+    pub(crate) fn shown(&self, have: &Have) -> Value {
+        let one = |a: &Artifact, build: &str| {
+            let key = format!("{:016x}{build}", a.hash);
+            if have.contracts.contains(&key) {
+                return json!(key);
+            }
+            let mut v = a.json.clone();
+            v["build"] = json!(build);
+            v["key"] = json!(key);
+            v
+        };
+        let own = self.all.iter().filter(|(a, _)| !is_dependency(&a.source));
+        // Lets the UI decode `vm.*` calls in test traces.
+        let cheatcodes = self.all.iter().find(|(a, _)| is_dependency(&a.source) && !a.json.is_null());
+        // An unnamed run is not always the same one.
+        let known = |id: &String| !id.is_empty() && have.builds.contains(id);
+        json!({
+            "contracts": own.map(|(a, build)| one(a, build)).collect::<Vec<_>>(),
+            "builds": self.builds.iter().map(|(id, b)| (id.clone(), if known(id) { Value::Null } else { b.clone() })).collect::<serde_json::Map<_, _>>(),
+            "cheatcodes": cheatcodes.map(|(a, build)| one(a, build)),
+        })
     }
 }
 
 impl Studio {
-    pub(crate) fn artifacts(&self) -> Result<Artifacts> {
+    /// The project's own build.
+    pub(crate) fn output(&self) -> Result<Output> {
         let root = self.project_root()?;
-        let cfg = self.forge_config().unwrap_or(Value::Null);
+        let cfg = self.known_config();
         let out = root.join(cfg["out"].as_str().unwrap_or("out"));
-        let ids = build_ids(&root.join(cfg["cache_path"].as_str().unwrap_or("cache")).join("solidity-files-cache.json"));
-        let info_dir = cfg["build_info_path"].as_str().map_or_else(|| out.join("build-info"), |p| root.join(p));
+        Ok(Output {
+            cache: root.join(cfg["cache_path"].as_str().unwrap_or("cache")).join("solidity-files-cache.json"),
+            infos: cfg["build_info_path"].as_str().map_or_else(|| out.join("build-info"), |p| root.join(p)),
+            out,
+            aside: false,
+        })
+    }
 
+    pub(crate) fn artifacts(&self, of: &Output) -> Result<Artifacts> {
+        let root = self.project_root()?;
+        let mut kept = self.kept.lock().unwrap();
+        let kept = &mut *kept;
         let mut found = vec![];
-        walk(&out, 0, &mut MAX_ENTRIES.clone(), &mut found);
+        walk(&of.out, 0, &mut MAX_ENTRIES.clone(), &mut found);
+
+        let same = |seen: &Seen<Option<Arc<Artifact>>>, len, at| seen.0 == len && seen.1 == at;
+        let (new, rest): (Vec<_>, Vec<_>) =
+            found.into_iter().partition(|(p, len, at)| !kept.artifacts.get(p).is_some_and(|k| same(k, *len, *at)));
+        let here: HashSet<&PathBuf> = rest.iter().map(|f| &f.0).collect();
+        kept.artifacts.retain(|p, _| !p.starts_with(&of.out) || here.contains(p));
+        let paths: Vec<PathBuf> = new.iter().map(|f| f.0.clone()).collect();
+        for ((path, len, at), a) in new.into_iter().zip(read_all(&paths, &root)) {
+            kept.artifacts.insert(path, (len, at, a));
+        }
+
+        let runs = remember(&mut kept.runs, &of.cache, build_ids).unwrap_or_default();
         let mut builds = BTreeMap::new();
-        let mut all: Vec<Artifact> = found
-            .into_iter()
+        let mut all = vec![];
+        let mut exists: HashMap<&str, bool> = HashMap::new();
+        for (path, (_, _, a)) in kept.artifacts.iter().filter(|(p, _)| p.starts_with(&of.out)) {
+            let Some(a) = a else { continue };
             // Skip leftovers of files that have since been deleted or renamed.
-            .filter(|(_, a)| root.join(&a.source).exists())
-            .map(|(path, mut a)| {
-                let rel = path.strip_prefix(&out).unwrap_or(&path).to_string_lossy().into_owned();
-                a.build = ids.get(&rel).cloned().unwrap_or_default();
-                let build = builds.entry(a.build.clone()).or_insert_with(|| {
-                    let info = read_json(&info_dir.join(format!("{}.json", a.build))).unwrap_or(Value::Null);
-                    let object = |v: &Value| if v.is_object() { v.clone() } else { json!({}) };
-                    json!({ "files": object(&info["source_id_to_path"]), "edits": object(&info["source_edits"]) })
-                });
-                // Without a build info (older forge, or no cache) each artifact still knows its own index.
-                if let Some(id) = a.json["id"].as_u64().map(|i| i.to_string()).filter(|i| build["files"][i].is_null()) {
-                    build["files"][id] = json!(a.source);
-                }
-                a
-            })
-            .collect();
-        all.sort_by(|a, b| (&a.source, &a.name).cmp(&(&b.source, &b.name)));
+            if !*exists.entry(&a.source).or_insert_with(|| root.join(&a.source).exists()) {
+                continue;
+            }
+            let rel = path.strip_prefix(&of.out).unwrap_or(path).to_string_lossy();
+            let build = match runs.get(rel.as_ref()) {
+                None if of.aside => continue,
+                b => b.cloned().unwrap_or_default(),
+            };
+            let info = builds.entry(build.clone()).or_insert_with(|| {
+                let noted = remember(&mut kept.infos, &of.infos.join(format!("{build}.json")), build_info);
+                noted.map_or_else(|| json!({ "files": {}, "edits": {} }), |i| (*i).clone())
+            });
+            // Without a build info (older forge, or no cache) each artifact still knows its own index.
+            if let Some(id) = a.id.map(|i| i.to_string()).filter(|i| info["files"][i].is_null()) {
+                info["files"][id] = json!(a.source);
+            }
+            all.push((a.clone(), build));
+        }
+        all.sort_by(|(a, x), (b, y)| (&a.source, &a.name, x).cmp(&(&b.source, &b.name, y)));
         Ok(Artifacts { all, builds })
     }
 
-    pub(crate) fn contracts_list(&self) -> Result<Value> {
-        let Artifacts { all, builds } = self.artifacts()?;
-        let contracts: Vec<Value> = all
-            .iter()
-            .filter(|a| !is_dependency(&a.source))
-            .map(|a| {
-                let j = &a.json;
-                json!({
-                    "name": a.name,
-                    "source": a.source,
-                    "build": a.build,
-                    "kind": definition(&a.json["ast"], &a.name).map(|d| d["contractKind"].clone()),
-                    "test": a.source.ends_with(".t.sol") || a.source.ends_with(".s.sol"),
-                    "abi": j["abi"],
-                    "bytecode": j["bytecode"]["object"],
-                    "linkReferences": j["bytecode"]["linkReferences"],
-                    "deployedBytecode": j["deployedBytecode"]["object"],
-                    "sourceMap": j["deployedBytecode"]["sourceMap"],
-                    "creationSourceMap": j["bytecode"]["sourceMap"],
-                    "immutables": j["deployedBytecode"]["immutableReferences"],
-                    "methods": j["methodIdentifiers"],
-                    "storageLayout": j["storageLayout"],
-                })
-            })
-            .collect();
-        // Lets the UI decode `vm.*` calls in test traces.
-        let cheatcodes = all.iter().find(|a| a.name == "Vm" && a.source.ends_with("/Vm.sol")).map(|a| &a.json["abi"]);
-        Ok(json!({ "contracts": contracts, "builds": builds, "cheatcodes": cheatcodes }))
-    }
-
-    pub(crate) fn contracts_graph(&self) -> Result<Value> {
-        Ok(graph(self.artifacts()?.all.iter().map(|a| (&a.json["ast"], a.build.as_str()))))
+    pub(crate) fn contracts_list(&self, p: List) -> Result<Value> {
+        Ok(self.artifacts(&self.output()?)?.shown(&p.have))
     }
 }
 
-fn nodes(ast: &Value) -> impl Iterator<Item = &Value> {
-    ast["nodes"].as_array().into_iter().flatten()
+/// What `read` makes of a file, made again only when the file has changed.
+fn remember<T>(kept: &mut HashMap<PathBuf, Seen<Arc<T>>>, path: &Path, read: impl Fn(&Path) -> T) -> Option<Arc<T>> {
+    let m = path.metadata().ok()?;
+    let (len, at) = (m.len(), m.modified().ok()?);
+    let known = kept.get(path).filter(|k| k.0 == len && k.1 == at).map(|k| k.2.clone());
+    Some(known.unwrap_or_else(|| {
+        let v = Arc::new(read(path));
+        kept.insert(path.to_path_buf(), (len, at, v.clone()));
+        v
+    }))
 }
 
-fn definition<'a>(ast: &'a Value, name: &str) -> Option<&'a Value> {
-    nodes(ast).find(|n| n["nodeType"] == "ContractDefinition" && n["name"] == name)
-}
-
-/// Architecture graph from solc ASTs: contracts as nodes; inherits/uses/creates/references as edges.
-fn graph<'a>(asts: impl Iterator<Item = (&'a Value, &'a str)>) -> Value {
-    let mut defs: BTreeMap<String, (&Value, &str, &str)> = BTreeMap::new();
-    let mut by_ast_id: HashMap<u64, String> = HashMap::new();
-    for (ast, build) in asts {
-        let source = ast["absolutePath"].as_str().unwrap_or_default();
-        for d in nodes(ast).filter(|n| n["nodeType"] == "ContractDefinition") {
-            // forge's dynamic test linking injects these and rewrites `new X()` in tests to use them,
-            // which is why tests show up as "references" rather than "creates".
-            if d["name"].as_str().is_some_and(|n| n.starts_with("VmContractHelper")) {
-                continue;
-            }
-            let id = format!("{source}:{}", d["name"].as_str().unwrap_or_default());
-            by_ast_id.insert(d["id"].as_u64().unwrap_or(0), id.clone());
-            defs.insert(id, (d, source, build));
-        }
+fn build_info(path: &Path) -> Value {
+    // With `build_info` switched on it also holds everything the compiler was given and said.
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Info {
+        source_id_to_path: Value,
+        source_edits: Value,
     }
-    let resolve = |ast_id: &Value, name: &str| -> Option<String> {
-        // AST ids are only unique within one compiler run, so confirm by name before trusting them.
-        let ends = |id: &String| id.rsplit(':').next() == Some(name);
-        ast_id.as_u64().and_then(|i| by_ast_id.get(&i)).filter(|id| ends(id)).or_else(|| defs.keys().find(|id| ends(id))).cloned()
-    };
-
-    let mut edges: BTreeMap<(String, String), &'static str> = BTreeMap::new();
-    let mut included: BTreeMap<String, bool> = BTreeMap::new();
-    for (id, (d, source, _)) in &defs {
-        if is_dependency(source) {
-            continue;
-        }
-        included.insert(id.clone(), true);
-        let mut refs = vec![];
-        collect(d, "references", &mut refs);
-        for (kind, ast_id, name) in refs {
-            if let Some(to) = resolve(ast_id, name).filter(|to| to != id) {
-                included.entry(to.clone()).or_insert(true);
-                let slot = edges.entry((id.clone(), to)).or_insert(kind);
-                if rank(kind) < rank(slot) {
-                    *slot = kind;
-                }
-            }
-        }
-    }
-
-    let nodes: Vec<Value> = included
-        .keys()
-        .map(|id| {
-            let (d, source, build) = defs[id];
-            let members = |t: &str| -> Vec<Value> {
-                nodes(d)
-                    .filter(|n| n["nodeType"] == t)
-                    .map(|n| {
-                        let name = n["name"].as_str().filter(|s| !s.is_empty()).or(n["kind"].as_str()).unwrap_or("");
-                        json!({
-                            "name": name, "visibility": n["visibility"], "mutability": n["stateMutability"],
-                            "type": n["typeDescriptions"]["typeString"], "src": n["src"],
-                        })
-                    })
-                    .collect()
-            };
-            json!({
-                "id": id, "name": d["name"], "source": source, "src": d["src"], "build": build,
-                "kind": if d["abstract"] == true { json!("abstract") } else { d["contractKind"].clone() },
-                "dependency": is_dependency(source),
-                "functions": members("FunctionDefinition"),
-                "variables": members("VariableDeclaration"),
-                "events": members("EventDefinition"),
-                "errors": members("ErrorDefinition"),
-                "modifiers": members("ModifierDefinition"),
-            })
-        })
-        .collect();
-    let edges: Vec<Value> = edges.into_iter().map(|((from, to), kind)| json!({ "from": from, "to": to, "kind": kind })).collect();
-    json!({ "nodes": nodes, "edges": edges })
-}
-
-fn rank(kind: &str) -> u8 {
-    ["inherits", "creates", "uses", "references"].iter().position(|k| *k == kind).unwrap_or(9) as u8
-}
-
-fn collect<'a>(n: &'a Value, ctx: &'static str, out: &mut Vec<(&'static str, &'a Value, &'a str)>) {
-    match n {
-        Value::Array(a) => a.iter().for_each(|x| collect(x, ctx, out)),
-        Value::Object(o) => {
-            let ctx = match n["nodeType"].as_str() {
-                Some("InheritanceSpecifier") => "inherits",
-                Some("UsingForDirective") => "uses",
-                Some("NewExpression") => "creates",
-                _ => ctx,
-            };
-            if matches!(n["nodeType"].as_str(), Some("IdentifierPath" | "Identifier" | "UserDefinedTypeName")) {
-                // Only names that look like contracts; `resolve` drops everything else.
-                if let Some(name) = n["name"].as_str().filter(|s| s.starts_with(|c: char| c.is_ascii_uppercase())) {
-                    out.push((ctx, &n["referencedDeclaration"], name.rsplit('.').next().unwrap_or(name)));
-                }
-            }
-            o.values().filter(|v| v.is_array() || v.is_object()).for_each(|v| collect(v, ctx, out));
-        }
-        _ => {}
-    }
+    let info: Info = read(path).and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
+    let object = |v: Value| if v.is_object() { v } else { json!({}) };
+    json!({ "files": object(info.source_id_to_path), "edits": object(info.source_edits) })
 }

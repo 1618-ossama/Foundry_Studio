@@ -1,6 +1,6 @@
 // Pure parsing of `forge test --json -vvvv` output.
 import { VM } from '../lib/evm'
-import { getAddress, toHex, type Hex } from 'viem'
+import { getAddress, toFunctionSelector, toHex, type Abi, type Hex } from 'viem'
 import { int } from '../lib/format'
 import type { CallFrame } from '../types'
 
@@ -203,6 +203,9 @@ export const exactly = (t: Test) => ({
   matchTest: t.kind === 'setup' ? undefined : t.kind === 'invariant' ? `^${escapeRegex(t.fn)}\\(` : `^${escapeRegex(t.name)}$`,
 })
 
+/** The options that run this test again as it was run with `opts`, with the inputs it failed on. */
+export const again = (t: Test, opts: Record<string, unknown>): Record<string, unknown> => ({ ...opts, fuzzSeed: t.counterexample?.calls[0]?.fuzz_seed ?? opts.fuzzSeed, ...exactly(t) })
+
 /** A Solidity test that replays the counterexample; paste it into the same test contract. */
 export function regressionTest(t: Test, seed?: string): string {
   const c = t.counterexample!
@@ -282,6 +285,14 @@ export function toFrame({ arena }: Arena, idx = 0): CallFrame {
 
 export function findTraces(result: Record<string, any>, t: Test): Traces {
   return result[t.suite]?.test_results?.[t.entry]?.traces ?? []
+}
+/** Cheatcodes that leave something behind, or depend on more than the sources: programs, files, the environment, other nodes, the clock. */
+const OUTSIDE = /^(ffi|tryFfi|prompt|sleep|unixTime|write|remove|copyFile|createDir|closeFile|read|exists|isFile|isDir|env|setEnv|create(Select)?Fork|rollFork|selectFork|rpc|eth_getLogs|transact)/
+/** Whether the test reached outside of itself. `cheatcodes` are those it can know; without them, nobody can say. */
+export function reachesOutside(traces: Traces, cheatcodes: Abi | undefined): boolean {
+  if (!cheatcodes) return true
+  const selectors = new Set<string>(cheatcodes.flatMap((f) => (f.type === 'function' && OUTSIDE.test(f.name) ? [toFunctionSelector(f)] : [])))
+  return traces.some(([, { arena }]) => arena.some(({ trace }) => trace.address.toLowerCase() === VM && selectors.has(trace.data.slice(0, 10))))
 }
 export const labeledAddresses = (result: Record<string, any>, t: Test): Record<string, string> =>
   result[t.suite]?.test_results?.[t.entry]?.labeled_addresses ?? {}

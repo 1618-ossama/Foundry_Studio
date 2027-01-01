@@ -3,12 +3,13 @@ use crate::{Result, Studio, StudioError};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::path::Path;
+use std::sync::Arc;
 
 /// What the UI needs in every artifact. Test runs compile too, so they ask for the same: otherwise
-/// a changed file would lose its AST until the next build, which would then compile it again.
-pub(crate) const OUTPUTS: [&str; 3] = ["--ast", "--extra-output", "storageLayout"];
+/// a changed file would lose its layout until the next build, which would then compile everything again.
+pub(crate) const OUTPUTS: [&str; 2] = ["--extra-output", "storageLayout"];
 /// The same for commands without those flags.
-pub(crate) const OUTPUTS_ENV: [(&str, &str); 2] = [("FOUNDRY_AST", "true"), ("FOUNDRY_EXTRA_OUTPUT", "[\"storageLayout\"]")];
+pub(crate) const OUTPUTS_ENV: [(&str, &str); 1] = [("FOUNDRY_EXTRA_OUTPUT", "[\"storageLayout\"]")];
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -17,6 +18,14 @@ pub struct Build {
 }
 
 pub(crate) type Env = Vec<(&'static str, String)>;
+
+#[derive(Deserialize)]
+pub struct Test {
+    #[serde(flatten)]
+    opts: TestOpts,
+    /// A number by which the calls of each test can be asked for afterwards. Without it, they are not recorded.
+    traces: Option<u64>,
+}
 
 /// Shared by test, gas and coverage runs.
 #[derive(Deserialize, Default, Clone)]
@@ -67,6 +76,13 @@ impl TestOpts {
             a.push("--via-ir".into());
         }
         Ok(a)
+    }
+
+    /// What the compiler is told beyond the project's settings, if anything.
+    pub(crate) fn compiler(&self) -> Option<impl std::hash::Hash + '_> {
+        let evm = self.evm_version.as_deref().filter(|v| !v.is_empty());
+        let any = evm.is_some() || self.optimizer_runs.is_some() || self.via_ir || self.plain;
+        any.then_some((evm, self.optimizer_runs, self.via_ir, self.plain))
     }
 
     /// Says what is wrong with the fork endpoint, if that is why a run failed.
@@ -149,22 +165,23 @@ impl Studio {
         self.run_bin(&bin, "forge", &args, env, Some(&root), false)
     }
 
-    /// A test run for the debugger. `max_file` limits what it may write.
-    pub(crate) fn forge_test_run(&self, mut args: Vec<String>, p: &TestOpts, max_file: Option<u64>) -> Result<Output> {
+    /// A test run for the debugger, in the place that `env` names. `max_file` limits what it may write.
+    pub(crate) fn forge_test_run(&self, mut args: Vec<String>, p: &TestOpts, env: &Env, max_file: Option<u64>) -> Result<Output> {
         const PRLIMIT: &str = "/usr/bin/prlimit";
         args.extend(argv(&OUTPUTS));
         args.extend(p.args()?);
-        let Some(max) = max_file.filter(|_| Path::new(PRLIMIT).exists()) else { return self.forge(args, &p.env()) };
+        let env = [p.env(), env.clone()].concat();
+        let Some(max) = max_file.filter(|_| Path::new(PRLIMIT).exists()) else { return self.forge(args, &env) };
         let root = self.project_root()?;
         let (bin, _) = self.resolve_tool("forge")?;
         let mut full = vec![format!("--fsize={max}"), bin.to_string_lossy().into_owned()];
         full.extend(args);
-        self.run_bin(Path::new(PRLIMIT), "forge", &full, &p.env(), Some(&root), false)
+        self.run_bin(Path::new(PRLIMIT), "forge", &full, &env, Some(&root), false)
     }
 
     /// A filter for the first test that `p` selects.
-    pub(crate) fn first_test(&self, p: &TestOpts) -> Result<String> {
-        let o = self.forge_test_run(argv(&["test", "--list", "--json"]), p, None)?;
+    pub(crate) fn first_test(&self, p: &TestOpts, env: &Env) -> Result<String> {
+        let o = self.forge_test_run(argv(&["test", "--list", "--json"]), p, env, None)?;
         // { file: { contract: [test] } }
         let found = json_from(&o.stdout).ok_or_else(|| o.failure("forge test --list"))?;
         let mut contracts =
@@ -174,8 +191,19 @@ impl Studio {
     }
 
     pub(crate) fn forge_config(&self) -> Result<Value> {
+        let root = self.project_root()?;
         let o = self.forge(argv(&["config", "--json"]), &[])?;
-        json_from(&o.stdout).ok_or_else(|| o.failure("forge config"))
+        let config = json_from(&o.stdout).ok_or_else(|| o.failure("forge config"))?;
+        *self.config.lock().unwrap() = Some((root, Arc::new(config.clone())));
+        Ok(config)
+    }
+
+    /// The same as it was last read, which is at the start of every request that runs the project. Nothing if Forge
+    /// cannot say. For whoever decides what may run, and for what only the newest settings tell, there is `forge_config`.
+    pub(crate) fn known_config(&self) -> Arc<Value> {
+        let root = self.project_root().ok();
+        let known = self.config.lock().unwrap().clone().filter(|(of, _)| Some(of) == root.as_ref());
+        known.map_or_else(|| Arc::new(self.forge_config().unwrap_or(Value::Null)), |k| k.1)
     }
 
     pub(crate) fn forge_build(&self, p: Build) -> Result<Value> {
@@ -187,7 +215,7 @@ impl Studio {
         }
         // Forge also lints whatever it builds, and prints megabytes of findings nobody reads here: *Security*
         // and the editor ask for them by themselves. Where warnings fail a build, they are part of it.
-        let strict = self.forge_config().map_or(true, |c| c["deny"] != "never");
+        let strict = self.known_config()["deny"] != "never";
         let env = [("FOUNDRY_LINT_LINT_ON_BUILD", "false".into())];
         let o = self.forge(a, if strict { &[] } else { &env })?;
         // The answer also holds every artifact, which can be hundreds of megabytes and is left unread.
@@ -221,27 +249,38 @@ impl Studio {
         Ok(json!({ "ok": ok, "diagnostics": diagnostics }))
     }
 
-    pub(crate) fn forge_test(&self, p: TestOpts) -> Result<Value> {
-        let mut a = argv(&["test", "--json", "-vvvv", "--allow-failure"]);
+    pub(crate) fn forge_test(&self, p: Test) -> Result<Value> {
+        let Test { opts: p, traces } = p;
+        let mut a = argv(&["test", "--json", if traces.is_some() { "-vvvv" } else { "-vv" }, "--allow-failure"]);
         a.extend(argv(&OUTPUTS));
         a.extend(p.args()?);
-        let o = self.forge(a, &p.env())?;
-        let mut v = json_from(&o.stdout).filter(Value::is_object).ok_or_else(|| p.explain(o.failure("forge test")))?;
-        // Otherwise it would look as if there were no tests.
+        let o = self.forge(a, &[p.env(), self.beside(&p)?].concat())?;
+        let Some((v, found)) = crate::results::read(&o.stdout) else {
+            // Without anything, Forge says why. Anything else would look as if there were no tests.
+            let other = json_from(&o.stdout).is_some_and(|v| v.is_object());
+            return Err(if other { unfamiliar("forge test") } else { p.explain(o.failure("forge test")) });
+        };
         let known = |t: &Value| t["status"].is_string();
         let suites = || v.as_object().into_iter().flat_map(|o| o.values()).map(|s| s["test_results"].as_object());
         if suites().any(|s| s.is_none_or(|t| !t.values().all(known))) {
             return Err(unfamiliar("forge test"));
         }
-        drop_deployments(&mut v);
+        if let Some(id) = traces {
+            self.traces.lock().unwrap().keep(id, &v, found);
+        }
         Ok(v)
+    }
+
+    /// The calls that one test of that run made. Nothing if they are not kept any more.
+    pub(crate) fn forge_traces(&self, p: crate::results::Wanted) -> Result<Value> {
+        Ok(json!(self.traces.lock().unwrap().find(&p)))
     }
 
     pub(crate) fn forge_gas(&self, p: TestOpts) -> Result<Value> {
         let mut a = argv(&["test", "--json", "--gas-report", "--allow-failure"]);
         a.extend(argv(&OUTPUTS));
         a.extend(p.args()?);
-        let o = self.forge(a, &p.env())?;
+        let o = self.forge(a, &[p.env(), self.beside(&p)?].concat())?;
         json_from(&o.stdout).filter(Value::is_array).ok_or_else(|| p.explain(o.failure("forge test --gas-report")))
     }
 
@@ -323,16 +362,6 @@ impl Studio {
             .collect();
         found.sort_by_key(|f| (f["file"].as_str().unwrap_or_default().to_string(), f["line"].as_u64()));
         Ok(found)
-    }
-}
-
-/// Traces of deploying the test contracts themselves are most of forge's output (their whole
-/// bytecode, twice) and only of interest when a constructor fails.
-fn drop_deployments(result: &mut Value) {
-    let suites = result.as_object_mut().into_iter().flat_map(|o| o.values_mut());
-    let tests = suites.filter_map(|s| s["test_results"].as_object_mut()).flat_map(|t| t.values_mut());
-    for traces in tests.filter_map(|t| t["traces"].as_array_mut()) {
-        traces.retain(|t| t[0] != "Deployment" || t[1]["arena"][0]["trace"]["success"] == false);
     }
 }
 
@@ -420,18 +449,6 @@ mod tests {
         );
         assert_eq!(v[0]["arms"], json!([[9, 0, 0, 0], [9, 0, 1, 3], [12, 1, 0, null]]));
         assert_eq!((&v[0]["branches"], &v[1]["arms"]), (&json!(3), &json!([])));
-    }
-
-    #[test]
-    fn only_failed_deployment_traces_are_kept() {
-        let phase = |p: &str, ok: bool| json!([p, { "arena": [{ "trace": { "success": ok } }] }]);
-        let mut v = json!({ "s": { "test_results": { "t": { "traces": [phase("Deployment", true), phase("Execution", false)] },
-            "constructor": { "traces": [phase("Deployment", false)] }, "none": {} } } });
-        drop_deployments(&mut v);
-        let kept =
-            |t: &str| v["s"]["test_results"][t]["traces"].as_array().unwrap().iter().map(|t| t[0].clone()).collect::<Vec<_>>();
-        assert_eq!(kept("t"), ["Execution"]);
-        assert_eq!(kept("constructor"), ["Deployment"]);
     }
 
     #[test]
