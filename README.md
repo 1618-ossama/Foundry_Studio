@@ -32,6 +32,8 @@ Download it from the [latest release](https://github.com/1618-ossama/Foundry_Stu
 | `Foundry_Studio-…-x86_64.AppImage` | You have [Foundry](https://getfoundry.sh) installed |
 | `Foundry_Studio-…-full-x86_64.AppImage` | You do not: it carries its own copy |
 
+The `aarch64` files are for ARM computers and experimental: nobody has tried them on a real one yet. If you do, please say how it went.
+
 ```sh
 chmod +x Foundry_Studio-*.AppImage
 ./Foundry_Studio-*.AppImage

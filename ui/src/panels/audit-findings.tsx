@@ -4,11 +4,11 @@ import { Badge, Button, cx, Empty, ErrorBox, Field, Note, Section, Select, Split
 import { dateTime } from '../lib/format'
 import { debug, openFile, useStore } from '../store'
 import { call } from '../backend'
-import { bases, bySeverity, mismatch, severity, undecided, type Base, type Issue } from './audit-model'
+import { bases, bySeverity, mismatch, outdated, severity, undecided, type Base, type Issue } from './audit-model'
 import { inline, Place, SeverityBadge, STATUS, StatusBadge, Text } from './audit-parts'
-import { addIssue, change, patchIssue, record, runProof, useAudit, writeProof } from './audit-state'
+import { addIssue, change, patchIssue, placeIssue, record, runProof, useAudit, writeProof } from './audit-state'
 import { useScan } from './scan-state'
-import { keyOf, ScanDetail, SEVERITY as SCANNED } from './sec-finding'
+import { Decided, keyOf, ScanDetail, SEVERITY as SCANNED } from './sec-finding'
 import type { Finding as Scanned } from './sec-merge'
 
 const options = <T extends string>(o: Record<T, string>) => Object.entries(o).map(([value, label]) => ({ value, label: label as string }))
@@ -18,16 +18,19 @@ export function Findings() {
   const audit = useAudit((s) => s.audit!)
   const selected = useAudit((s) => s.selected)
   const sources = useAudit((s) => s.sources)
+  const places = useAudit((s) => s.places)
   const { findings: scanned, busy } = useScan()
   const [ref, width] = useWidth()
   const { issues } = audit
   const sorted = useMemo(() => bySeverity(issues), [issues])
-  const real = sorted.filter((i) => i.status !== 'rejected'), aside = sorted.filter((i) => i.status === 'rejected')
-  const left = useMemo(() => undecided(audit, scanned), [audit, scanned])
+  const { reported: left, changed, known } = useMemo(() => undecided(audit, scanned, places), [audit, scanned, places])
+  // What a scanner reports again is among those, with what was said about it.
+  const asked = new Set(left.map((f) => known.get(f)?.issue))
+  const real = sorted.filter((i) => i.status !== 'rejected'), aside = sorted.filter((i) => i.status === 'rejected' && !changed.includes(i) && !asked.has(i))
   const report = left.find((f) => keyOf(f) === selected)
   const picked = report ? undefined : issues.find((i) => i.id === selected) ?? real[0]
   const shown = report ?? (picked ? undefined : left[0])
-  const issue = picked ?? (shown ? undefined : aside[0])
+  const issue = picked ?? (shown ? undefined : changed[0] ?? aside[0])
   const narrow = width < 760
   const pick = (selected: string) => useAudit.setState({ selected })
   const add = <Button icon="plus" kind={issues.length ? undefined : 'primary'} onClick={() => addIssue({}, false)}>New finding</Button>
@@ -38,11 +41,11 @@ export function Findings() {
     if (id && status === 'rejected' && next) pick(keyOf(next))
   }
   const item = (i: Issue) => {
-    const wrong = mismatch(i, sources)
+    const wrong = mismatch(i, sources) ?? outdated(i, places[i.id])
     return (
       <button key={i.id} type="button" className={cx('aud-item', i === issue && 'on')} aria-pressed={i === issue} onClick={() => pick(i.id)}>
         <SeverityBadge of={severity(i)} /><span>{i.id} {i.title ? inline(i.title) : <span className="muted">Untitled</span>}</span><StatusBadge of={i.status} />
-        {wrong && <span className="full bad">{wrong}</span>}
+        {wrong && <span className="full bad">{inline(wrong)}</span>}
       </button>
     )
   }
@@ -56,17 +59,24 @@ export function Findings() {
         </Empty>
       ) : (
         <>
-          <div className="toolbar">{add}<span className="spacer" /><span className="muted">{issues.length} in the audit{left.length > 0 && `, ${left.length} not decided`}</span></div>
+          <div className="toolbar">{add}<span className="spacer" /><span className="muted">{issues.length} in the audit{left.length + changed.length > 0 && `, ${left.length + changed.length} not decided`}</span></div>
           <div className="grow">
             <Split key={String(narrow)} vertical={narrow} size={narrow ? 32 : 36}>
               <div>
                 {real.map(item)}
+                {changed.length > 0 && (
+                  <section aria-label="Set aside before the code changed">
+                    <div className="aud-group"><b>Set aside before the code changed</b><span className="muted">Look whether that still holds.</span></div>
+                    {changed.map(item)}
+                  </section>
+                )}
                 {left.length > 0 && (
                   <section aria-label="Reported by scanners, not decided">
                     <div className="aud-group"><b>Reported by scanners, not decided</b><span className="muted">Take each up as a finding, or say that it is no flaw.</span></div>
                     {left.map((f) => (
                       <button key={keyOf(f)} type="button" className={cx('aud-item', f === shown && 'on')} aria-pressed={f === shown} onClick={() => pick(keyOf(f))}>
                         <Badge tone={SCANNED[f.severity].tone}>{SCANNED[f.severity].word}</Badge><span>{inline(f.message)}</span><span className="mono muted">{f.file && `${f.file.split('/').pop()}:${f.line}`}</span>
+                        {known.get(f) && <span className="full"><Decided of={known.get(f)!} /></span>}
                       </button>
                     ))}
                   </section>
@@ -78,7 +88,7 @@ export function Findings() {
                   </section>
                 )}
               </div>
-              {issue ? <Detail key={issue.id} i={issue} /> : <ScanDetail key={keyOf(shown!)} finding={shown!} onDecide={(status) => decide(shown!, status)} />}
+              {issue ? <Detail key={issue.id} i={issue} /> : <ScanDetail key={keyOf(shown!)} finding={shown!} decision={known.get(shown!)} onDecide={(status) => decide(shown!, status)} />}
             </Split>
           </div>
         </>
@@ -89,10 +99,13 @@ export function Findings() {
 
 function Detail({ i }: { i: Issue }) {
   const [removing, setRemoving] = useState(false)
+  const at = useAudit((s) => s.places[i.id])
   const set = (p: Partial<Issue>) => patchIssue(i.id, p)
+  const again = outdated(i, at)
   return (
     <div className="pad">
-      <div className="aud-head"><h2>{i.id}</h2><SeverityBadge of={severity(i)} />{i.file && <Place file={i.file} line={i.line} />}{i.origin && <span className="muted">from {i.origin}</span>}</div>
+      <div className="aud-head"><h2>{i.id}</h2><SeverityBadge of={severity(i)} />{i.file && <Place file={i.file} line={at?.line ?? i.line} />}{i.origin && <span className="muted">from {i.origin}</span>}</div>
+      {again && <Note tone="warning"><div className="row"><span>{inline(again)}</span><span className="spacer" />{at?.line && <Button small onClick={() => placeIssue(i.id)}>It still holds</Button>}</div></Note>}
       <Field label="Title"><Text value={i.title} maxLength={300} placeholder="What an attacker can do" onValue={(title) => set({ title })} /></Field>
       <div className="aud-fields">
         <Field label="Impact"><Select value={i.impact} onValue={(v) => set({ impact: v as Issue['impact'] })} options={options({ ...LEVEL, none: 'None, for information' })} /></Field>
@@ -114,11 +127,12 @@ function Detail({ i }: { i: Issue }) {
 
 function Where({ i }: { i: Issue }) {
   const files = useAudit((s) => s.sources)
+  const line = useAudit((s) => s.places[i.id]?.line) ?? i.line
   const known = [...new Set([...(i.file ? [i.file] : []), ...Object.keys(files ?? {})])]
   return (
     <>
-      <Field label="File"><Select value={i.file} onValue={(file) => patchIssue(i.id, { file })} options={[{ value: '', label: 'None' }, ...known]} /></Field>
-      <Field label="Line"><Text inputMode="numeric" value={i.line ? String(i.line) : ''} onValue={(v) => patchIssue(i.id, { line: /^\d{1,6}$/.test(v.trim()) ? Number(v) : 0 })} /></Field>
+      <Field label="File"><Select value={i.file} onValue={(file) => placeIssue(i.id, { file })} options={[{ value: '', label: 'None' }, ...known]} /></Field>
+      <Field label="Line"><Text inputMode="numeric" value={line ? String(line) : ''} onValue={(v) => placeIssue(i.id, { line: /^\d{1,6}$/.test(v.trim()) ? Number(v) : 0 })} /></Field>
     </>
   )
 }
@@ -156,7 +170,7 @@ function ProofView({ i }: { i: Issue }) {
       {last && (
         <div className="stack">
           <div className="row">
-            {last.reproduced === null ? <Badge tone="warning">Did not run</Badge> : last.reproduced ? <Badge tone="critical">Flaw reproduced</Badge> : <Badge tone="good">No longer reproduced</Badge>}
+            {last.reproduced === null ? <Badge tone="warning">No result</Badge> : last.reproduced ? <Badge tone="critical">Flaw reproduced</Badge> : <Badge tone="good">No longer reproduced</Badge>}
             <span className="muted">{dateTime(last.at)}</span>
           </div>
           {last.reason && <div className="output">{last.reason}</div>}

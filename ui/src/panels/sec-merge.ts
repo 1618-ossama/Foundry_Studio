@@ -1,4 +1,6 @@
 /** Joins what forge lint and Slither report, so that one flaw is listed once. */
+import type { Anchor } from '../lib/solidity'
+
 export type Severity = 'high' | 'medium' | 'low' | 'info' | 'gas' | 'size'
 export interface Report {
   tool: string
@@ -12,6 +14,8 @@ export interface Report {
   column: number | null
   /** Every line the tool points at; `line` alone if it gives only one. */
   lines?: number[]
+  /** The code at `line` when this was reported. */
+  anchor?: Anchor
 }
 /** One place and one kind of flaw. `id`, `message` and the position come from the first source. */
 export interface Finding extends Report { sources: Report[] }

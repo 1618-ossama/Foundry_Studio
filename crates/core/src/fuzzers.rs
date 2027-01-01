@@ -61,6 +61,9 @@ pub struct Fuzzed {
     /// Entries in the corpus.
     pub(crate) corpus: Option<u64>,
     pub(crate) tests: Vec<Tested>,
+    /// How the calls of each function ended, if the tool says so. Without that, a rule can hold because every call
+    /// reverted.
+    pub(crate) functions: Option<Vec<Ended>>,
     /// Lines that ran, if the tool says so, with paths from the project.
     pub(crate) lcov: Option<String>,
 }
@@ -83,6 +86,16 @@ pub struct Tested {
     pub(crate) reason: Option<String>,
     /// The shortest sequence found that breaks it, in order. Empty if the test holds.
     pub(crate) sequence: Vec<Step>,
+}
+
+#[derive(Serialize, PartialEq, Debug)]
+pub struct Ended {
+    /// With parameter types, as for a test.
+    pub(crate) name: String,
+    pub(crate) calls: u64,
+    pub(crate) reverts: u64,
+    /// What most of them reverted with.
+    pub(crate) reason: Option<String>,
 }
 
 #[derive(Serialize, Clone)]

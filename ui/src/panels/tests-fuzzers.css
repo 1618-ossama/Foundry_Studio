@@ -11,3 +11,5 @@
 .fz-tests { list-style: none; margin: 0; padding: 0; }
 .fz-tests > li { padding: 6px 0; border-bottom: 1px solid var(--line); }
 .fz-broken { padding: 6px 0 4px; }
+.fz-never { margin: 4px 0; padding-left: 18px; }
+.fz-never > li { overflow-wrap: anywhere; }

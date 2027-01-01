@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { closed, codeBlock, gaps, markdown, versions } from './audit-report'
 import type { Severity as Reported } from './sec-merge'
-import { bases, bySeverity, CHECKLIST, create, evidence, mismatch, nextId, open, parse, print, rating, recorded, regressionProof, severity, template, undecided, verdict, type Entry, type Issue, type Surface } from './audit-model'
+import { places } from '../lib/solidity'
+import type { Test } from './tests-model'
+import { bases, bySeverity, CHECKLIST, create, decisions, evidence, mismatch, nextId, open, outcome, outdated, parse, placed, print, rating, regressionProof, severity, template, undecided, type Entry, type Issue, type Surface } from './audit-model'
 
 const issue = (o: Partial<Issue> = {}): Issue => ({ id: 'F-01', title: 'Bank can be drained', impact: 'high', likelihood: 'high', status: 'open', file: 'src/A.sol', line: 3, description: 'd', recommendation: 'r', ...o })
 const entry = (o: Partial<Entry> = {}): Entry => ({ signature: 'f()', kind: 'function', mutability: 'nonpayable', file: 'src/A.sol', line: 1, declaredIn: 'A', modifiers: [], guards: [], writes: [], lateWrites: [], calls: [], flags: [], ...o })
 
 describe('audit file', () => {
   it('survives writing and reading', () => {
-    const a = { ...create('Bank', 5), scope: ['src/A.sol:A'], checklist: { access: { answer: 'ok' as const, note: 'n' } }, issues: [issue({ proof: { path: 'test/audit/F01.t.sol', contract: 'F01Proof', test: 'test_F01', shows: 'passes', last: { reproduced: true, at: 9, sources: { 'src/A.sol': 'ab' } } } })] }
+    const a = { ...create('Bank', 5), scope: ['src/A.sol:A'], checklist: { access: { answer: 'ok' as const, note: 'n' } }, issues: [issue({ anchor: { in: 'A.f()', of: 'ab', code: 'x=1;', nth: 0, at: 2 }, proof: { path: 'test/audit/F01.t.sol', contract: 'F01Proof', test: 'test_F01', shows: 'passes', last: { reproduced: true, at: 9, sources: { 'src/A.sol': 'ab' } } } })] }
     expect(parse(print(a))).toEqual(a)
   })
   it('refuses what is not one, and says where', () => {
@@ -20,6 +22,7 @@ describe('audit file', () => {
     expect(but((d) => d.issues.push(d.issues[0]))).toThrow('used twice')
     for (const file of ['/etc/passwd', '../x.sol', 'src/../../x', 'a\nb']) expect(but((d) => (d.issues[0].file = file)), file).toThrow('not a path inside')
     expect(but((d) => (d.issues[0].proof = { path: 'a', contract: 'A|B', test: 't', shows: 'passes' }))).toThrow('not a name')
+    expect(but((d) => (d.issues[0].anchor = { in: 'A', of: 'b', code: 'c', nth: -1, at: 0 }))).toThrow('issues[0].anchor.nth is not a number')
     // Unknown fields of a later version are dropped rather than trusted.
     expect(but((d) => (d.issues[0].html = '<b>'))()).not.toHaveProperty('issues.0.html')
   })
@@ -34,13 +37,21 @@ describe('findings', () => {
     expect([nextId([]), nextId([issue({ id: 'F-09' })]), nextId([issue()], ['F-12'])]).toEqual(['F-01', 'F-10', 'F-13'])
   })
   it('knows what a test result means for a flaw', () => {
-    expect([verdict('passes', 'Success'), verdict('passes', 'Failure'), verdict('fails', 'Failure'), verdict('fails', 'Success'), verdict('passes', 'Skipped'), verdict('passes', undefined)]).toEqual([true, false, true, false, null, null])
+    const said = (shows: 'passes' | 'fails', t?: Partial<Test>) => outcome({ path: 'test/P.t.sol', contract: 'P', test: 'test_P', shows }, t && { kind: 'unit', status: 'Success', ...t } as Test)
+    expect([said('passes', {}), said('passes', { status: 'Failure' }), said('fails', { status: 'Failure' }), said('fails', {})].map((o) => o.reproduced)).toEqual([true, false, true, false])
+    expect(said('fails', { status: 'Failure', reason: '3 != 4' })).toEqual({ reproduced: true, reason: '3 != 4' })
+    expect([said('passes', { status: 'Skipped' }), said('passes', { kind: 'setup', status: 'Failure' }), said('passes')].map((o) => o.reproduced)).toEqual([null, null, null])
+    // A rule that holds as every call reverts is no sign of a fix.
+    const metrics = (reverts: number) => ({ 'src/V.sol:V.put': { calls: 9, reverts, discards: 0 }, 'src/V.sol:V.take': { calls: 9, reverts: 9, discards: 0 } })
+    const rule = { kind: 'invariant' as const, calls: 18 }
+    expect(said('fails', { ...rule, reverts: 18, metrics: metrics(9) })).toEqual({ reproduced: null, reason: 'Each of the 18 calls reverted, so nothing was tested. That says nothing about the flaw.' })
+    expect(said('fails', { ...rule, reverts: 9, metrics: metrics(0) })).toEqual({ reproduced: false, reason: 'No call of V.take succeeded, so what it does was not tested.' })
   })
   it('does not take a status on trust', () => {
     const proof = (reproduced: boolean | null) => ({ path: 'p', contract: 'C', test: 't', shows: 'passes' as const, last: { reproduced, at: 1, sources: { a: '1' } } })
     expect(mismatch(issue({ status: 'fixed' }))).toMatch(/no test/)
     expect(mismatch(issue({ status: 'fixed', proof: proof(true) }))).toMatch(/still shows/)
-    expect(mismatch(issue({ status: 'fixed', proof: proof(null) }))).toMatch(/not been run/)
+    expect(mismatch(issue({ status: 'fixed', proof: proof(null) }))).toMatch(/no result/)
     expect(mismatch(issue({ status: 'fixed', proof: proof(false) }), { a: '2' })).toMatch(/changed since/)
     expect(mismatch(issue({ status: 'fixed', proof: proof(false) }), { a: '1', other: '9' })).toBeUndefined()
     expect(mismatch(issue({ status: 'fixed', proof: proof(false) }), { other: '9' })).toMatch(/changed since/)
@@ -103,32 +114,132 @@ describe('one list with the scanners', () => {
   const both = one(report('reentrancy-eth', 19), report('reentrancy-eth', 21, 'high', 'src/A.sol', 'slither', [19, 21]))
   const lint = one(report('tx-origin', 11, 'medium'))
 
-  it('finds a report again in the audit, by either tool and any of its lines', () => {
-    const of = (o: Partial<Issue>) => recorded(both, [issue({ file: 'src/A.sol', ...o })], [both, lint])?.id
-    expect(of({ origin: 'forge lint: reentrancy-eth', line: 19 })).toBe('F-01')
-    expect(of({ origin: 'slither: reentrancy-eth', line: 21 })).toBe('F-01')
-    expect(of({ origin: 'forge lint: tx-origin', line: 19 })).toBeUndefined()
-    expect(of({ origin: 'forge lint: reentrancy-eth', line: 19, file: 'src/B.sol' })).toBeUndefined()
-    expect(of({ line: 19 })).toBeUndefined()
+  /** What a linter finds in `text`: every cast to a smaller type. */
+  const BANK = `contract Bank {
+    uint256 total;
+    function take(uint256 amount) external {
+        require(amount < 100, "too much");
+        total -= uint128(amount);
+    }
+    function give(uint256 amount) external {
+        total += uint128(amount);
+    }
+    function both(uint256 a, uint256 b) external {
+        total += uint128(a) + uint128(b);
+    }
+}
+`
+  const scan = (text: string, tool = 'forge lint', id = 'unsafe-typecast') => {
+    const at = places(text)
+    return text.split('\n').flatMap((l, k) => [...l.matchAll(/uint(?:128|64)\(/g)].map((m) => {
+      const r = { tool, severity: 'medium' as const, id, message: l.trim(), help: null, file: 'src/Bank.sol', line: k + 1, column: m.index + 1, anchor: at.anchor(k + 1, m.index + 1) }
+      return { ...r, sources: [r] }
+    }))
+  }
+  type Found = ReturnType<typeof scan>[number]
+  const decide = (f: Found, o: Partial<Issue> = {}) => issue({ status: 'rejected', file: f.file, line: f.line, origin: `${f.tool}: ${f.id}`, anchor: f.anchor, ...o })
+  /** For each finding the issue it is known as; `?` if that has to be looked at again. */
+  const told = (issues: Issue[], all: Found[]) => { const known = decisions(issues, all); return all.map((f) => { const d = known.get(f); return d ? d.issue.id + (d.sure ? '' : '?') : '' }) }
+  const first = scan(BANK), take = decide(first[0]), LAST = { a: '        total -= uint128(amount);\n', fn: '    function take(uint256 amount) external {\n        require(amount < 100, "too much");\n        total -= uint128(amount);\n    }\n' }
+
+  it('keeps a decision with its code, wherever that moves', () => {
+    expect(told([take], first)).toEqual(['F-01', '', '', ''])
+    expect(told([take], scan(`\n\n// more\n${BANK}`))).toEqual(['F-01', '', '', ''])
+    expect(told([take], scan(BANK.replace(LAST.fn, '').replace('    function both', `${LAST.fn}    function both`)))).toEqual(['', 'F-01', '', ''])
   })
 
-  it('follows one that has moved, unless there are two of its kind', () => {
+  it('never passes it to another finding that has come to stand on its line', () => {
+    // Three lines less above: the cast in `give` is now where that in `take` was.
+    const fewer = BANK.replace('    uint256 total;\n', '').replace('        require(amount < 100, "too much");\n', '').replace(LAST.a, '')
+    expect(scan(fewer)[0].line).toBe(5)
+    expect(first[0].line).toBe(5)
+    expect(told([take], scan(fewer))).toEqual(['', '', ''])
+    // And when it is the only one left of its kind.
+    const only = 'contract Bank {\n    uint256 total;\n\n    function give(uint256 amount) external {\n        total += uint128(amount);\n    }\n}\n'
+    expect(scan(only)[0].line).toBe(5)
+    expect(told([take], scan(only))).toEqual([''])
+    expect(undecided({ ...create('x', 1), issues: [take] }, scan(only)).reported).toHaveLength(1)
+  })
+
+  it('asks again when the function has changed, also elsewhere than in that line', () => {
+    const unchecked = scan(BANK.replace('        require(amount < 100, "too much");\n', ''))
+    expect(told([take], unchecked)).toEqual(['F-01?', '', '', ''])
+    expect(undecided({ ...create('x', 1), issues: [take] }, unchecked).reported).toHaveLength(4)
+    expect(told([take], scan(BANK.replace('total -= uint128(amount)', 'total -= uint64(amount)')))).toEqual(['F-01?', '', '', ''])
+    // What is open anyway is not listed twice.
+    expect(undecided({ ...create('x', 1), issues: [decide(first[0], { status: 'open' })] }, unchecked).reported).toHaveLength(3)
+  })
+
+  it('loses nothing between its two lists', () => {
+    const files = (text: string, issues: Issue[]) => Object.fromEntries(issues.flatMap((i) => { const at = placed(i, places(text)); return at ? [[i.id, at]] : [] }))
+    const of = (text: string, all: Found[] | undefined, issues = [take]) => { const u = undecided({ ...create('x', 1), issues }, all, files(text, issues)); return [u.reported.map((f) => f.line), u.changed.map((i) => i.id)] }
+    expect(of(BANK, first)).toEqual([[8, 11, 11], []])
+    expect(of(BANK, undefined)).toEqual([[], []])
+    // The one set aside is gone, and another like it is in the same function. It is not harmless because the first was.
+    const two = BANK.replace(LAST.a, `${LAST.a}        total -= uint128(amount * 2);\n`), gone = two.replace(LAST.a, '')
+    const aside = decide(scan(two)[0])
+    expect(of(gone, scan(gone), [aside])).toEqual([[5, 8, 11, 11], []])
+    // Without a scan, the audit itself says that its code has changed or gone.
+    const unchecked = BANK.replace('        require(amount < 100, "too much");\n', '')
+    expect(of(unchecked, undefined)).toEqual([[], ['F-01']])
+    expect(of('contract Bank {}', undefined)).toEqual([[], ['F-01']])
+    // Scanned before the change, and not since.
+    expect(of(unchecked, first)).toEqual([[8, 11, 11], ['F-01']])
+  })
+
+  it('tells apart two on one line, and two alike lines in one function', () => {
+    expect(told([decide(first[3])], first)).toEqual(['', '', '', 'F-01'])
+    const twice = scan(BANK.replace(LAST.a, LAST.a + LAST.a))
+    expect(told([decide(twice[1])], scan(`\n${BANK.replace(LAST.a, LAST.a + LAST.a)}`))).toEqual(['', 'F-01', '', '', ''])
+  })
+
+  it('knows it by either tool, and does not mix up kinds, files and projects', () => {
+    const slither = scan(BANK, 'slither')[0], both = { ...first[0], sources: [first[0].sources[0], slither.sources[0]] }
+    const of = (o: Partial<Issue>) => decisions([decide(first[0], o)], [both]).get(both)?.issue.id
+    expect([of({}), of({ origin: 'slither: unsafe-typecast' }), of({ origin: 'forge lint: tx-origin' }), of({ file: 'src/B.sol' }), of({ origin: undefined })]).toEqual(['F-01', 'F-01', undefined, undefined, undefined])
+    const whole = (id: string) => one({ ...report(id, 0), file: null as never, line: null as never })
+    const version = whole('solc-version'), about = issue({ file: '', line: 0, origin: 'forge lint: solc-version', status: 'rejected' })
+    expect(decisions([about], [version, whole('pragma')]).get(version)).toEqual({ issue: about, sure: true })
+  })
+
+  it('does not rely on what version 0.1.0 noted, which was only the line', () => {
+    const old = decide(first[1], { anchor: undefined })
+    expect(told([old], first)).toEqual(['', 'F-01?', '', ''])
+    expect(outdated(old, placed(old, places(BANK)))).toMatch(/^Only the line was noted/)
+    expect(undecided({ ...create('x', 1), issues: [old] }, first).reported).toHaveLength(4)
     const moved = [issue({ file: 'src/A.sol', origin: 'forge lint: tx-origin', line: 90 })]
-    expect(recorded(lint, moved, [both, lint])?.id).toBe('F-01')
+    expect(decisions(moved, [both, lint]).get(lint)).toMatchObject({ sure: false })
     const twin = one(report('tx-origin', 40, 'medium'))
-    expect(recorded(lint, moved, [lint, twin])).toBeUndefined()
-    expect(recorded(lint, [...moved, issue({ id: 'F-02', file: 'src/A.sol', origin: 'forge lint: tx-origin', line: 91 })], [lint])).toBeUndefined()
+    expect(decisions(moved, [lint, twin]).size).toBe(0)
+  })
+
+  it('says why a decision has to be looked at again', () => {
+    const at = (text: string, o: Partial<Issue> = {}) => { const i = decide(first[0], o); return outdated(i, placed(i, places(text))) }
+    expect(at(BANK)).toBeUndefined()
+    expect(at(BANK.replace('100', '1000'))).toBe('`Bank.take(uint256)` has changed since this was set aside. Look whether it still holds.')
+    expect(at(BANK.replace('100', '1000'), { status: 'accepted' })).toMatch(/since this was accepted/)
+    expect(at(BANK.replace('100', '1000'), { status: 'open' })).toBeUndefined()
+    expect(at('contract Bank {}')).toMatch(/is no longer there/)
+    expect(placed(take, null)).toEqual({ same: false })
+    expect(placed(issue({ file: 'src/A.sol', line: 0 }), places(BANK))).toBeUndefined()
   })
 
   it('lists risks in scope that nobody has decided on, worst first', () => {
     const all = [lint, both, one(report('custom-errors', 3, 'gas')), one(report('weak-prng', 5, 'high', 'src/B.sol'))]
-    const of = (o: object) => undecided({ ...create('x', 1), ...o }, all).map((f) => f.id)
+    const of = (o: object) => undecided({ ...create('x', 1), ...o }, all).reported.map((f) => f.id)
     expect(of({})).toEqual(['reentrancy-eth', 'weak-prng', 'tx-origin'])
     expect(of({ scope: ['src/A.sol:A'] })).toEqual(['reentrancy-eth', 'tx-origin'])
-    expect(of({ scope: ['src/A.sol:A'], issues: [issue({ file: 'src/A.sol', line: 19, origin: 'slither: reentrancy-eth', status: 'rejected' })] })).toEqual(['tx-origin'])
-    expect(undecided(create('x', 1), undefined)).toEqual([])
-    expect(gaps(create('x', 1), {}, 2).join()).toMatch(/2 things that scanners report are not decided/)
-    expect(gaps(create('x', 1), {}).join()).not.toMatch(/scanners/)
+    expect(undecided(create('x', 1)).reported).toEqual([])
+    expect(gaps(create('x', 1), { undecided: 2 }).join()).toMatch(/2 things that scanners report are not decided/)
+    expect(gaps(create('x', 1)).join()).not.toMatch(/scanners/)
+  })
+
+  it('says in the report where the code is now, and when an accepted risk is no longer the same', () => {
+    const accepted = decide(first[0], { status: 'accepted', title: 'Cast' }), now = BANK.replace('100', '1000').replace('contract', '\n\ncontract')
+    const md = markdown({ ...create('x', 1), issues: [accepted] }, { sources: {}, tools: [], now: 0, places: { 'F-01': placed(accepted, places(now))! } })
+    expect(md).toContain('- **Where:** `src/Bank.sol:7`')
+    expect(md).toContain('**`Bank.take(uint256)` has changed since this was accepted.')
+    expect(gaps({ ...create('x', 1), issues: [accepted] }, { places: { 'F-01': { line: 7, same: false } } }).join()).toMatch(/F-01: `Bank\.take\(uint256\)` has changed since this was accepted/)
   })
 
   it('starts with the severity the scanner gave', () => {

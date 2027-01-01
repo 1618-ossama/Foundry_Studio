@@ -22,6 +22,7 @@ export interface Property {
 }
 
 function undecided(kind: string, reason: string): string {
+  if (kind === 'revert_all') return 'Every path reverted before an assertion was reached, so nothing was checked. Look for what it needs first: a state that setUp does not bring about, or a require that no input fulfils.'
   if (/target senders/i.test(reason)) return 'Name who sends the calls: add targetSender(address(0xB0B)) to setUp.'
   if (/payable/i.test(reason)) return 'Symbolic sequences cannot send value. Keep payable functions out with targetSelector or excludeSelector, or drive them through a handler.'
   if (kind === 'timeout') return 'The solver ran out of time. Allow it more, use smaller integer types, or narrow the inputs with vm.assume. Products and divisions of two unknowns are the hardest.'

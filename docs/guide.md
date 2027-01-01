@@ -109,7 +109,7 @@ Code intelligence comes from `forge lsp`, which reads unsaved text and never run
 | `Ctrl+P` | Open a file by parts of its path, also from other panels |
 | `Alt+←`, `Alt+→` | Back to where you were before a jump, and forward again |
 
-**Tests from their line.** In a `.t.sol` file two marks stand beside each test: one runs it and then shows whether it passed, the other debugs it. The mark beside the contract runs all of its tests. `Ctrl+Enter` and `Ctrl+Shift+Enter` do the same for the test the cursor is in. Tests that a contract only inherits, and `check_` functions, have no marks.
+**Tests from their line.** In a `.t.sol` file two marks stand beside each test: one runs it and then shows whether it passed, or passed without testing anything; the other debugs it. The mark beside the contract runs all of its tests. `Ctrl+Enter` and `Ctrl+Shift+Enter` do the same for the test the cursor is in. Tests that a contract only inherits, and `check_` functions, have no marks.
 
 **Run tests**, in the toolbar of a `.t.sol` file, saves the file, runs its tests and shows them in [Tests](#tests). What you set under *Conditions* there applies, the filters do not. An error in another test file does not stop it. With *Build on save*, the build comes after the tests.
 
@@ -359,6 +359,7 @@ Runs `forge test` under conditions you choose: unit, fuzz, invariant and fork te
 
 - A test with parameters is a **fuzz test**. *Seed sweep* repeats one over several seeds.
 - An `invariant_*` function is an **invariant test**: it must hold after random sequences of calls.
+- **Tested nothing** stands beside an invariant test that passed although no call succeeded. Forge passes it, as nothing ever changed, but it would pass whatever the contract does. Usually `setUp()` has to bring about a state first, or a [handler](#fuzz-and-invariant-testing) has to narrow the inputs. If only some functions never succeeded, the result names them.
 - A failure comes with a counterexample that can be copied as a regression test.
 - *History* compares two runs.
 
@@ -370,7 +371,7 @@ See [Fuzz and invariant testing](#fuzz-and-invariant-testing) for configuration,
 
 **Save…** in *Tests*, *Medusa and Echidna*, *Coverage* and *Mutation* writes a new file to `reports/` in the project, named by kind and time. Nothing is overwritten. Remote URLs, known keys and your home folder are taken out. Git does not ignore `reports/` unless you say so in `.gitignore`.
 
-- *Tests* writes the last run as JSON: conditions, summary, and each test with its status, reason, figures and counterexample. Traces, logs and the fork's address are left out.
+- *Tests* writes the last run as JSON: conditions, summary, and each test with its status, reason, figures and counterexample, and whether it tested nothing. Traces, logs and the fork's address are left out.
 - *Coverage* writes forge's lcov.
 - *Mutation* writes JSON with your marks. It quotes the code that was changed.
 
@@ -379,6 +380,8 @@ See [Fuzz and invariant testing](#fuzz-and-invariant-testing) for configuration,
 One fuzz test, or the invariants of one contract, run against a time limit. Forge reports every five seconds, and the tab charts it: edges covered, corpus size, and calls for invariants.
 
 With a **corpus**, inputs that reach new code are kept in `cache/studio-corpus` and reused by the next campaign. Entries can be replayed, minimised, debugged and copied as regression tests. `forge clean` leaves them alone, but it deletes a corpus whose folder `foundry.toml` names.
+
+A campaign that passed although every call reverted says that it tested nothing, as in [Tests](#tests).
 
 A failure that forge has **saved** is replayed before any new search, here and in ordinary test runs. Forget it to search again.
 
@@ -403,9 +406,9 @@ contract TallyProperties {
 ```
 
 1. **Choose** the contract and the fuzzer. The list holds what has been built; if the last build failed, the tab says so. The contract has to deploy without arguments, and only its own functions are called: a contract like the one above passes calls on to yours. `setUp`, `targetContract` and handlers of Forge's tests do not apply.
-2. **What counts as a failure**: a property that returns false, or a failing `assert` in any function.
+2. **What counts as a failure**: a property that returns false, or a failing `assert` in any other function.
 3. **Run.** You see calls, coverage and what is broken so far. *Stop* keeps what was found. A run can go on for some seconds after its limit, while a sequence is shortened: about 20 at most, or 50 with Echidna and both prefixes, since it takes one prefix at a time and shares the time between them.
-4. **Read the result.** *Broken* comes with the shortest sequence found: calls, senders, values, and time passing. *Not broken in N calls* is no proof. *Not judged* says why the tool could not check it.
+4. **Read the result.** *Broken* comes with the shortest sequence found: calls, senders, values, and time passing. *Not broken in N calls* is no proof. *Not judged* says why the tool could not check it. *Tested nothing* means that every call reverted, so that the property held says nothing; with asserts it is *No call succeeded*, for each function. Medusa reports how calls ended, and the app lists the functions of which none succeeded, with the most frequent reason. Echidna does not. There the app looks at the lines that ran: if no call got to the last statement of a function, it says *probably*. It can miss some, such as functions written on one line or inherited from another file.
 5. **Use it.** *Copy as Foundry test* gives a test that repeats the sequence and fails in the same place, so that it can stay in your test suite after the fix. *Debug opcodes* opens your contract at the call that broke the property, *Add to audit* makes it a finding, and *Save…* writes the results to `reports/`.
 
 With *Keep the corpus*, inputs that reached new code stay in `cache/studio-fuzz/<tool>/<contract>` and are tried first next time. Failures from earlier runs are reported only if they still happen. Coverage points are counted differently by each tool, so compare only runs of the same one.
@@ -477,7 +480,7 @@ A linter knows patterns, so an empty list does not mean a contract is safe. Logi
 - *Add to audit* takes it up as a finding, with a number such as F-01.
 - *Not a flaw* sets it aside. It moves to a tab of its own, no longer counts as a risk, and stays out of the report. *Add to audit* there takes that back.
 
-Decisions are kept in the project's audit, so they are still there after the next scan. They follow a finding when its code moves within the file, unless the file has several of its kind.
+Decisions are kept in the project's audit, so they are still there after the next scan. A decision belongs to the code it was made about. It goes along when that code moves up or down in the file, and does not pass to another finding of the same kind. When the function around it has changed, you are asked again: *Still not a flaw* confirms it for the code as it is now. A change elsewhere, such as in a modifier or in a function that it calls, is not noticed.
 
 **Slither** joins in if you have installed it. What both tools report at one place is one entry that names both. Running it executes the project's build, so only do that with code you trust.
 
@@ -490,7 +493,7 @@ An audit of the open project, from scope to report. It is kept in `audit/audit.j
 1. **Scope**: choose contracts, and see their size, coverage and how many functions are open to anyone.
 2. **Attack surface**: for every function that can be called, who may call it, what it writes, and whom it calls. It is read from the code, following modifiers, internal calls, overrides and libraries. *Caller checked* means that a condition lets only certain callers in. Whether it is the right condition is for you to judge. Of assembly, only calls and storage writes are seen.
 3. **Checklist**: fourteen topics with questions, the findings of scanners and the functions worth reading for each. That nothing is listed does not mean that nothing is wrong.
-4. **Findings**: severity from impact and likelihood, and a **proof**: a Forge test that shows the flaw. An exploit test *passes* while the flaw exists; a test of a rule *fails*. After a fix, run it again, and read why it changed: it should be because the attack is stopped. *Add to audit* in *Security* and *Tests* starts a finding. For a property that a fuzzer broke, and for a failing fuzz or invariant test, it also writes the proof to `test/audit/`: a test that repeats the calls that failed. A file that is there already is never overwritten. *Write a new test* can start from the set-up of one of your test contracts. Below yours stands what scanners report about the scope and nobody has decided on; take each up, or say that it is not a flaw. A scan in *Security* counts here, too, Slither's included.
+4. **Findings**: severity from impact and likelihood, and a **proof**: a Forge test that shows the flaw. An exploit test *passes* while the flaw exists; a test of a rule *fails*. After a fix, run it again, and read why it changed: it should be because the attack is stopped. *Add to audit* in *Security* and *Tests* starts a finding. For a property that a fuzzer broke, and for a failing fuzz or invariant test, it also writes the proof to `test/audit/`: a test that repeats the calls that failed. A file that is there already is never overwritten. *Write a new test* can start from the set-up of one of your test contracts. Below yours stands what scanners report about the scope and nobody has decided on; take each up, or say that it is not a flaw. A scan in *Security* counts here, too, Slither's included. What you have set aside or accepted comes up again when its function has changed, also if you noted it by hand.
 5. **Report**: Markdown or a single HTML page, with the SHA-256 hash of every file, so that it is clear which version was reviewed, with the code of each proof, the versions of the tools and the compiler's settings, and with what is still missing, such as findings of scanners that nobody has decided on. Remote URLs, known keys and your home folder are left out of the saved files.
 
 A finding marked as fixed is not taken at its word. If its proof still works, or the code has changed since, it says so here and in the report.

@@ -5,13 +5,13 @@ import { Badge, Button, Check, cx, Empty, ErrorBox, Field, Note, Section, Select
 import { errText, int } from '../lib/format'
 import { build, openPanel, toast, useStore } from '../store'
 import { Findings } from './audit-findings'
-import { changes, CHECKLIST, evidence, FILE, open, outside, recorded, SEVERITIES, severity, undecided, type Answer, type Check as Topic, type Entry, type Surface } from './audit-model'
+import { changes, CHECKLIST, decisions, evidence, FILE, open, outside, SEVERITIES, severity, undecided, type Answer, type Check as Topic, type Entry, type Surface } from './audit-model'
 import { inline, Place, SEVERITY, Text } from './audit-parts'
 import { gaps, markdown, page, versions, type Facts } from './audit-report'
 import { addIssue, begin, change, gather, record, reportFacts, useAudit } from './audit-state'
 import { pct, ratios } from './cov-model'
 import { ownFile, useScan } from './scan-state'
-import { Decided, showIssue } from './sec-finding'
+import { asksAgain, Decided, showIssue } from './sec-finding'
 import { TOOL_NAMES } from './sec-merge'
 import { useFuzzers } from './tests-fuzzers-state'
 import { useTests } from './tests-state'
@@ -21,9 +21,9 @@ const TABS = [{ id: 'scope', label: 'Scope' }, { id: 'surface', label: 'Attack s
 
 export default function Audit() {
   const project = useStore((s) => s.project)
-  const { audit, error, loading, tab, gathering, problems } = useAudit()
+  const { audit, error, loading, tab, gathering, problems, places } = useAudit()
   const all = useScan((s) => s.findings)
-  const left = useMemo(() => (audit ? undecided(audit, all).length : 0), [audit, all])
+  const left = useMemo(() => { const u = audit && undecided(audit, all, places); return u ? u.reported.length + u.changed.length : 0 }, [audit, all, places])
   if (!project) return <Empty icon="shield" title="No project open"><p>An audit belongs to a project and is kept in its folder.</p><Button kind="primary" icon="folderOpen" onClick={() => openPanel('home', 'develop')}>Open a project</Button></Empty>
   if (loading) return <Empty title="Loading…" />
   if (error) return <div className="pad"><ErrorBox error={error} /><p className="muted">Repair the file or move it away to start a new audit.</p></div>
@@ -170,19 +170,20 @@ function TopicView({ c }: { c: Topic }) {
   const audit = useAudit((s) => s.audit!)
   const surface = useAudit((s) => s.surface), all = useScan((s) => s.findings)
   const { scanned, places } = useMemo(() => evidence(c, audit, surface, all), [c, audit, surface, all])
-  const state = scanned.map((f) => ({ f, issue: recorded(f, audit.issues, all ?? []) }))
-  const count = state.filter((x) => x.issue?.status !== 'rejected').length
+  const known = useMemo(() => decisions(audit.issues, all ?? []), [audit.issues, all])
+  const state = scanned.map((f) => ({ f, decision: known.get(f) }))
+  const count = state.filter((x) => x.decision?.issue.status !== 'rejected' || asksAgain(x.decision)).length
   const { answer, note } = audit.checklist[c.id] ?? { answer: 'todo', note: '' }
   const set = (p: Partial<{ answer: Answer; note: string }>) => change((a) => ({ ...a, checklist: { ...a.checklist, [c.id]: { answer, note, ...p } } }))
   return (
     <section className="aud-check" data-topic={c.id}>
       <header><h3>{c.title}</h3>{count > 0 && <Badge tone="serious">{count} scanner {count === 1 ? 'finding' : 'findings'}</Badge>}<div className="aud-answer"><Select aria-label={`Result for ${c.title}`} value={answer} onValue={(v) => set({ answer: v as Answer })} options={ANSWERS} /></div></header>
       <ul className="aud-text">{c.ask.map((q) => <li key={q}>{q}</li>)}</ul>
-      {state.map(({ f, issue }, n) => (
+      {state.map(({ f, decision }, n) => (
         <div key={n} className="row">
           <Place file={f.file!} line={f.line ?? 1} /><span>{inline(f.message)}</span><span className="muted mono">{f.id}</span>
-          {issue ? <button type="button" className="aud-link" onClick={() => showIssue(issue.id)}><Decided issue={issue} /></button>
-            : <><Button small kind="ghost" icon="plus" onClick={() => record(f, 'open', false)}>Finding</Button><Button small kind="ghost" onClick={() => record(f, 'rejected', false)}>Not a flaw</Button></>}
+          {decision && <button type="button" className="aud-link" onClick={() => showIssue(decision.issue.id)}><Decided of={decision} /></button>}
+          {(!decision || asksAgain(decision)) && <><Button small kind="ghost" icon="plus" onClick={() => record(f, 'open', false)}>Finding</Button><Button small kind="ghost" onClick={() => record(f, 'rejected', false)}>{decision ? 'Still not a flaw' : 'Not a flaw'}</Button></>}
         </div>
       ))}
       {places.length > 0 && <div>Functions in scope that {c.looking} ({places.length}): {places.slice(0, 12).map((p, n) => <span key={n}>{n > 0 && ', '}<span className="mono">{p.contract}.{p.entry.signature.split('(')[0]}</span></span>)}{places.length > 12 && ` and ${places.length - 12} more`}.</div>}
@@ -193,9 +194,9 @@ function TopicView({ c }: { c: Topic }) {
 
 function Report() {
   const audit = useAudit((s) => s.audit!)
-  const { sources, coverage } = useAudit()
+  const { sources, coverage, places } = useAudit()
   const { lint, external, findings } = useScan()
-  const left = useMemo(() => undecided(audit, findings).length, [audit, findings])
+  const left = useMemo(() => undecided(audit, findings, places), [audit, findings, places])
   const mutation = useTests((s) => s.mutation?.result), symbolic = useTests((s) => s.symbolic?.result)
   const contracts = useStore((s) => s.contracts)
   const fuzzed = useFuzzers((s) => (s.run?.result ? s.run.request.tool : undefined))
@@ -212,10 +213,10 @@ function Report() {
     return () => void (live = false)
   }, [asked, sources, contracts])
   const text = useMemo(() => markdown(audit, {
-    sources: sources ?? {}, now: Date.now(), proofs: facts?.proofs,
+    sources: sources ?? {}, now: Date.now(), proofs: facts?.proofs, places,
     tools: [lint && 'forge lint, for known patterns', ...Object.keys(external).map((t) => `${TOOL_NAMES[t] ?? t}, for known patterns`), coverage && `forge coverage: ${pct(ratios(coverage.filter((f) => audit.scope.some((id) => id.startsWith(`${f.file}:`)))).lines)} of the lines in scope`, mutation && `forge mutation testing: ${mutation.summary.killed} of ${mutation.summary.total} changes caught`, symbolic && 'forge symbolic testing', ...(facts ? versions(facts) : [])].filter((x): x is string => !!x),
-  }), [audit, sources, lint, external, coverage, mutation, symbolic, facts])
-  const missing = gaps(audit, sources, left)
+  }), [audit, sources, places, lint, external, coverage, mutation, symbolic, facts])
+  const missing = gaps(audit, { sources, places, undecided: left.reported.length, changed: left.changed.length })
   const save = async (path: string, as: (md: string, title: string) => string) => {
     // What is handed on goes without remote URLs, keys and the home folder.
     const { texts: [md, title] } = await call<{ texts: string[] }>('report.clean', { root: useStore.getState().project!.root, texts: [text, audit.title] })

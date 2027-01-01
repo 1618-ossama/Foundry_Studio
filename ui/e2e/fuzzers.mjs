@@ -67,7 +67,27 @@ const BROKEN = { name: 'property_small()', status: 'failed', reason: null, seque
 const FINE = { name: 'echidna_fine()', status: 'passed', reason: null, sequence: [] }
 const UNJUDGED = { name: 'property_other()', status: 'error', reason: 'it reverted in the constructor', sequence: [] }
 const TAKE = call('take(int8,address,bytes4,bytes,string,uint256[],(uint128,string))', ['-3', '0x00a329c0648769a73afac7f9381e08fb43dbea72', '0x12345678', 'hex"00ff"', '"a, \\"b\\""', '[7, 9]', '(5, "hi")'], { sender: SENDER2, value: '2000000000000000000', blocks: 4, time: 100 })
-const result = (tests, patch) => ({ stopped: false, calls: 4321, seconds: 30, coverage: 88, corpus: 6, tests, lcov: null, ...patch })
+const result = (tests, patch) => ({ stopped: false, calls: 4321, seconds: 30, coverage: 88, corpus: 6, tests, functions: null, lcov: null, ...patch })
+// Nobody opens it. The last statement has a line of its own, by which Echidna's coverage shows that no call got there.
+const SHUT = `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+contract Shut {
+    error Closed(uint256 until);
+
+    bool open;
+    uint256 public kept;
+
+    function put(uint256 x) public {
+        if (!open) revert Closed(7);
+        kept = x;
+    }
+
+    function property_small() public view returns (bool) {
+        return kept < 5;
+    }
+}
+`
 
 // Built apart: a plain forge build would replace the app's artifacts with ones it cannot list.
 const forge = (root, path) => {
@@ -290,6 +310,28 @@ async function stoodIn({ page, rpc, project, inPage, open, shot }) {
   await open('tests')
   step('a failed assertion fails the written test the same way, and is shown where it is')
 
+  // Nothing was broken, as no call did anything.
+  await p.getByLabel('A failure is').selectOption('property')
+  await p.getByRole('combobox', { name: /^Contract/ }).selectOption({ label: 'Prop · 2 properties · test/Prop.sol' })
+  answer = undefined
+  await p.getByRole('button', { name: 'Run fuzzer' }).click()
+  await until(() => answer, 'the request')
+  const held = [{ ...BROKEN, status: 'passed', sequence: [] }, FINE]
+  answer(result(held, { functions: [{ name: 'add(uint256)', calls: 4000, reverts: 4000, reason: 'Closed' }, { name: 'check(uint256)', calls: 321, reverts: 321, reason: null }] }))
+  const note = p.locator('.fz .note')
+  await note.waitFor()
+  assert.deepEqual(await p.locator('.fz-tests .badge').allInnerTexts(), ['Tested nothing', 'Tested nothing'])
+  assert.match(await flat(note), /^Each of the 4,321 calls reverted, so nothing was tested\. \| add\(uint256\): all 4,000 calls reverted, most with Closed \| check\(uint256\): all 321 calls reverted, most without a reason \| /)
+  assert.equal(await p.getByText('Not broken is not proven').count(), 0)
+  await shot('fuzzers-nothing')
+  const reports = () => readdirSync(`${root}/reports`)
+  const older = reports()
+  await p.getByRole('button', { name: 'Save…' }).click()
+  await until(() => reports().length > older.length, 'the second report')
+  const empty = JSON.parse(readFileSync(`${root}/reports/${reports().find((f) => !older.includes(f))}`, 'utf8'))
+  assert.deepEqual([empty.tests.map((t) => t.verdict), empty.functions[0].reverts], [['Tested nothing', 'Tested nothing'], 4000])
+  step('a run in which every call reverted has tested nothing, and says with what they did')
+
   answer = undefined
   await p.getByRole('button', { name: 'Run fuzzer' }).click()
   await until(() => answer, 'the request')
@@ -311,14 +353,14 @@ async function stoodIn({ page, rpc, project, inPage, open, shot }) {
   step('a run goes on across tabs, and ends with the project')
 }
 
-async function real({ rpc, project, inPage, open, shot }) {
+const real = (tool, label) => async ({ rpc, project, inPage, open, shot }) => {
   const tools = await rpc('fuzzers.status')
-  const has = (name) => tools.some((t) => t.name === name && t.version)
-  if (!has('crytic-compile')) return console.log('SKIPPED: crytic-compile is not installed')
+  for (const name of ['crytic-compile', tool]) if (!tools.some((t) => t.name === name && t.version)) return console.log(`SKIPPED: ${name} is not installed`)
   const p = await open('tests')
   const root = await project('starter')
   mkdirSync(`${root}/test`, { recursive: true })
   writeFileSync(`${root}/test/Prop.sol`, PROP)
+  writeFileSync(`${root}/test/Shut.sol`, SHUT)
   // The example of the user guide, as it is printed there.
   const example = /```solidity\n(contract TallyProperties[\s\S]*?)```/.exec(readFileSync(new URL('../../docs/guide.md', import.meta.url), 'utf8'))[1]
   const head = '// SPDX-License-Identifier: MIT\npragma solidity ^0.8.20;\n'
@@ -326,37 +368,58 @@ async function real({ rpc, project, inPage, open, shot }) {
   writeFileSync(`${root}/test/TallyProperties.sol`, `${head}import {Tally} from "../src/Tally.sol";\n${example}`)
   await inPage(() => window.studio.build())
   await p.getByRole('tab', { name: 'Medusa and Echidna' }).click()
-  for (const [tool, label] of [['medusa', 'Medusa'], ['echidna', 'Echidna']]) {
-    if (!has(tool)) { console.log(`SKIPPED: ${tool} is not installed`); continue }
-    const probe = await rpc('fuzzers.run', { tool, contract: 'Prop', source: 'test/Prop.sol', mode: 'property', seconds: 5, workers: 1, sequence: 20, corpus: false }).then(() => '', (e) => e.message)
-    if (/cannot be run yet/.test(probe)) { console.log(`SKIPPED: ${tool} cannot be run yet`); continue }
-    assert.equal(probe, '')
-    await p.getByLabel('Fuzzer').selectOption(tool)
-    await p.getByRole('combobox', { name: /^Contract/ }).selectOption({ label: 'Prop · 2 properties · test/Prop.sol' })
-    await p.getByLabel('Time limit (s)').fill('10')
-    await p.getByRole('button', { name: 'Run fuzzer' }).click()
-    await p.getByText(new RegExp(`${label} on Prop: finished`)).waitFor({ timeout: 120_000 })
-    const broken = p.locator('.fz-tests > li', { hasText: 'property_small' })
-    assert.equal(await broken.locator('.badge').innerText(), 'Broken')
-    await broken.getByRole('button', { name: 'Show code' }).click()
-    writeFileSync(`${root}/test/Seq.t.sol`, await broken.locator('.tests-code').innerText())
-    assert.deepEqual(forge(root, 'test/Seq.t.sol'), [[`test_${tool}_property_small()`, 'Failure', 'property_small() is false']])
-    rmSync(`${root}/test/Seq.t.sol`)
-    await shot(`fuzzers-real-${tool}`)
-    step(`${label} breaks the property, and its sequence fails as a Foundry test`)
+  const probe = await rpc('fuzzers.run', { tool, contract: 'Prop', source: 'test/Prop.sol', mode: 'property', seconds: 5, workers: 1, sequence: 20, corpus: false }).then(() => '', (e) => e.message)
+  if (/cannot be run yet/.test(probe)) return console.log(`SKIPPED: ${tool} cannot be run yet`)
+  assert.equal(probe, '')
+  await p.getByLabel('Fuzzer').selectOption(tool)
+  await p.getByRole('combobox', { name: /^Contract/ }).selectOption({ label: 'Prop · 2 properties · test/Prop.sol' })
+  await p.getByLabel('Time limit (s)').fill('10')
+  await p.getByRole('button', { name: 'Run fuzzer' }).click()
+  await p.getByText(new RegExp(`${label} on Prop: finished`)).waitFor({ timeout: 120_000 })
+  const broken = p.locator('.fz-tests > li', { hasText: 'property_small' })
+  assert.equal(await broken.locator('.badge').innerText(), 'Broken')
+  await broken.getByRole('button', { name: 'Show code' }).click()
+  writeFileSync(`${root}/test/Seq.t.sol`, await broken.locator('.tests-code').innerText())
+  assert.deepEqual(forge(root, 'test/Seq.t.sol'), [[`test_${tool}_property_small()`, 'Failure', 'property_small() is false']])
+  rmSync(`${root}/test/Seq.t.sol`)
+  await shot(`fuzzers-real-${tool}`)
+  step(`${label} breaks the property, and its sequence fails as a Foundry test`)
 
-    await p.getByRole('combobox', { name: /^Contract/ }).selectOption({ label: 'TallyProperties · 1 property · test/TallyProperties.sol' })
-    await p.getByRole('button', { name: 'Run fuzzer' }).click()
-    await p.getByText(new RegExp(`${label} on TallyProperties: finished`)).waitFor({ timeout: 120_000 })
-    const small = p.locator('.fz-tests > li', { hasText: 'property_total_stays_small' })
-    assert.equal(await small.locator('.badge').innerText(), 'Broken')
-    await small.getByRole('button', { name: 'Show code' }).click()
-    writeFileSync(`${root}/test/Seq.t.sol`, await small.locator('.tests-code').innerText())
-    assert.deepEqual(forge(root, 'test/Seq.t.sol'), [[`test_${tool}_property_total_stays_small()`, 'Failure', 'property_total_stays_small() is false']])
-    rmSync(`${root}/test/Seq.t.sol`)
-    step(`${label} on the example of the guide, which creates the contract it tests`)
+  await p.getByRole('combobox', { name: /^Contract/ }).selectOption({ label: 'TallyProperties · 1 property · test/TallyProperties.sol' })
+  await p.getByRole('button', { name: 'Run fuzzer' }).click()
+  await p.getByText(new RegExp(`${label} on TallyProperties: finished`)).waitFor({ timeout: 120_000 })
+  const small = p.locator('.fz-tests > li', { hasText: 'property_total_stays_small' })
+  assert.equal(await small.locator('.badge').innerText(), 'Broken')
+  await small.getByRole('button', { name: 'Show code' }).click()
+  writeFileSync(`${root}/test/Seq.t.sol`, await small.locator('.tests-code').innerText())
+  assert.deepEqual(forge(root, 'test/Seq.t.sol'), [[`test_${tool}_property_total_stays_small()`, 'Failure', 'property_total_stays_small() is false']])
+  rmSync(`${root}/test/Seq.t.sol`)
+  step(`${label} on the example of the guide, which creates the contract it tests`)
+
+  await p.getByRole('combobox', { name: /^Contract/ }).selectOption({ label: 'Shut · 1 property · test/Shut.sol' })
+  await p.getByLabel('Time limit (s)').fill('5')
+  await p.getByRole('button', { name: 'Run fuzzer' }).click()
+  await p.getByText(new RegExp(`${label} on Shut: finished`)).waitFor({ timeout: 120_000 })
+  const [badge, said] = [await p.locator('.fz-tests .badge').innerText(), await flat(p.locator('.fz .note'))]
+  if (tool === 'medusa') {
+    assert.equal(badge, 'Tested nothing')
+    assert.match(said, /^Each of the [\d,]+ calls reverted, so nothing was tested\. \| put\(uint256\): all [\d,]+ calls reverted, most with Closed/)
+  } else {
+    // It does not say how calls ended, so this is as much as can be said.
+    assert.equal(badge, 'Probably tested nothing')
+    assert.match(said, /^By Echidna’s coverage, no call got to the last statement of put\(uint256\), so what it does was probably not tested\./)
   }
+  await shot(`fuzzers-real-nothing-${tool}`)
+  // Asserts are looked for in a contract that has properties, too.
+  await p.getByLabel('A failure is').selectOption('assertion')
+  await p.getByRole('combobox', { name: /^Contract/ }).selectOption({ label: 'Prop · test/Prop.sol' })
+  await p.getByRole('button', { name: 'Run fuzzer' }).click()
+  await p.getByText(new RegExp(`${label} on Prop: finished`)).waitFor({ timeout: 120_000 })
+  await p.getByText('Functions checked for assertions').waitFor()
+  assert.equal(await p.locator('.fz-tests > li', { hasText: 'property_small' }).count(), 0)
+  assert.match(await flat(p.locator('.fz-tests')), /check\(uint256\)[^]*add\(uint256\)|add\(uint256\)[^]*check\(uint256\)/)
+  await p.getByLabel('A failure is').selectOption('property')
+  step(`${label} says what it did not test, and looks for failed asserts beside properties`)
 }
 
-await withStudio(stoodIn)
-await withStudio(real)
+await Promise.all([withStudio(stoodIn), withStudio(real('medusa', 'Medusa')), withStudio(real('echidna', 'Echidna'))])

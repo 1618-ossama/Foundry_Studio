@@ -6,7 +6,7 @@ import { compact, int } from '../lib/format'
 import { build, debug, guard, openProblems, toast, useBuild, useStore, type Label } from '../store'
 import type { FuzzProgress, FuzzRun, FuzzTest, FuzzTool, FuzzerStatus } from './fuzz-types'
 import { saveReport } from './report'
-import { callText, EXAMPLE, finding, fuzzReport, passed, proofOf, properties, replayOf, SENDERS, sequenceTest, settingText, targetId, targets, TOOL, valueText, verdict, type Repeat } from './tests-fuzzers-model'
+import { callText, EXAMPLE, finding, fuzzReport, passed, proofOf, properties, replayOf, SENDERS, sequenceTest, settingText, targetId, targets, TONES, TOOL, untried, untriedText, valueText, verdict, type Repeat, type Untried } from './tests-fuzzers-model'
 import { look, resetFor, startFuzzer, stopFuzzer, useFuzzers, type FuzzForm, type FuzzerRun } from './tests-fuzzers-state'
 import { isBusy, useTests } from './tests-state'
 import './tests-fuzzers.css'
@@ -181,31 +181,47 @@ function Progress({ run }: { run: FuzzerRun }) {
   )
 }
 
-const ORDER = { failed: 0, error: 1, passed: 2 }
+/** What the run has not tried, although nothing was broken. */
+function UntriedNote({ of: u, request }: { of: Untried; request: FuzzRun }) {
+  return (
+    <Note tone="warning">
+      <b>{untriedText(u, request.mode, request.tool)}</b>
+      {u.sure && (
+        <ul className="fz-never">
+          {u.never.map((f) => (
+            <li key={f.name}>
+              <span className="mono">{f.name}</span>: {f.calls === 1 ? 'its only call reverted' : `all ${int(f.calls!)} calls reverted, most`} {f.reason ? <>with <span className="mono">{f.reason}</span></> : 'without a reason'}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p>The contract is used as it is right after its constructor. Bring about the state it needs there, or run the fuzzer on a contract of your own that deploys it, sets it up and passes on calls with inputs that fit.</p>
+    </Note>
+  )
+}
 
 function Results({ run, testDir }: { run: FuzzerRun; testDir: string }) {
   const result = run.result!
   const { tool, mode } = run.request
   const repeat: Repeat = { tool, mode, contract: run.contract, testDir }
   const names = useMemo(() => Object.fromEntries(Object.entries(SENDERS).map(([a, name]): [string, Label] => [a, { name }])), [])
-  const tests = [...result.tests].sort((a, b) => ORDER[a.status] - ORDER[b.status])
+  const u = untried(run.contract, result, run.unfinished)
+  const tests = result.tests.map((t) => ({ t, v: verdict(t, result.calls, mode, u) })).sort((a, b) => TONES.indexOf(a.v.tone) - TONES.indexOf(b.v.tone))
   return (
     <LabelScope.Provider value={names}>
-      <Section title={mode === 'property' ? 'Properties' : 'Functions checked for assertions'} actions={<Button small icon="save" title="Save these results in reports/" onClick={() => void saveReport('tests', fuzzReport(run.request, run.version, run.started, result))}>Save…</Button>}>
+      <Section title={mode === 'property' ? 'Properties' : 'Functions checked for assertions'} actions={<Button small icon="save" title="Save these results in reports/" onClick={() => void saveReport('tests', fuzzReport(run.request, run.version, run.started, result, u))}>Save…</Button>}>
         {!tests.length && <Note tone="warning">{TOOL[tool]} checked nothing in this contract.</Note>}
+        {u && <UntriedNote of={u} request={run.request} />}
         <ul className="fz-tests">
-          {tests.map((t) => {
-            const v = verdict(t, result.calls)
-            return (
-              <li key={t.name}>
-                <div className="row"><Badge tone={v.tone}>{v.word}</Badge><span className="mono tests-wrap">{t.name}</span></div>
-                {t.reason && <div className="muted tests-wrap">{t.reason}</div>}
-                {t.status === 'failed' && <Broken repeat={repeat} test={t} />}
-              </li>
-            )
-          })}
+          {tests.map(({ t, v }) => (
+            <li key={t.name}>
+              <div className="row"><Badge tone={v.tone}>{v.word}</Badge><span className="mono tests-wrap">{t.name}</span></div>
+              {t.reason && <div className="muted tests-wrap">{t.reason}</div>}
+              {t.status === 'failed' && <Broken repeat={repeat} test={t} />}
+            </li>
+          ))}
         </ul>
-        {result.tests.some((t) => t.status === 'passed') && <p className="muted fz-text">Not broken is not proven: a longer or luckier run may still break it.</p>}
+        {tests.some(({ v }) => v.tone === 'good') && <p className="muted fz-text">Not broken is not proven: a longer or luckier run may still break it.</p>}
       </Section>
     </LabelScope.Provider>
   )

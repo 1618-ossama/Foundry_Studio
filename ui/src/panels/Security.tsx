@@ -4,13 +4,13 @@ import { Code } from '../components/Code'
 import { Badge, Button, cx, Empty, ErrorBox, Field, Note, Section, Slider, Split, Stat, Stats, Tabs, Toolbar } from '../components/ui'
 import { errText, int } from '../lib/format'
 import { labContract, labDeclaration, openPanel, openProblems, openTx, useStore } from '../store'
-import { recorded } from './audit-model'
+import { decisions } from './audit-model'
 import { inline } from './audit-parts'
 import { useAudit } from './audit-state'
 import { scan, useScan } from './scan-state'
 import { Analysers } from './sec-analysers'
 import { DEMOS, type Demo, type Side } from './sec-demos'
-import { Decided, keyOf, ScanDetail, SEVERITY } from './sec-finding'
+import { asksAgain, Decided, keyOf, ScanDetail, SEVERITY } from './sec-finding'
 import { TOOL_NAMES, type Finding, type Severity } from './sec-merge'
 import './Security.css'
 
@@ -53,8 +53,8 @@ function Findings({ onDemo }: { onDemo: (id: string) => void }) {
   useEffect(() => setPicked(undefined), [lint?.found])
 
   const found = findings ?? []
-  const inAudit = useMemo(() => new Map(found.map((f) => [f, recorded(f, issues ?? [], found)])), [findings, issues])
-  const aside = found.filter((f) => inAudit.get(f)?.status === 'rejected')
+  const inAudit = useMemo(() => decisions(issues ?? [], found), [findings, issues])
+  const aside = found.filter((f) => inAudit.get(f)?.issue.status === 'rejected' && !asksAgain(inAudit.get(f)))
   const rest = found.filter((f) => !aside.includes(f))
   const count = (s: Severity) => rest.filter((f) => f.severity === s).length
   const risks = rest.filter((f) => RISKS.includes(f.severity))
@@ -73,7 +73,7 @@ function Findings({ onDemo }: { onDemo: (id: string) => void }) {
           {group.map((f, i) => (
             <button key={i} type="button" className={cx('sec-find', f === current && 'on')} aria-pressed={f === current} onClick={() => setPicked(keyOf(f))}>
               <span>{inline(f.message)}</span><span className="mono nowrap">{f.file && `${f.file.split('/').pop()}:${f.line}`}</span><span className="mono">{f.id}</span>
-              {inAudit.get(f) && <Decided issue={inAudit.get(f)!} />}
+              {inAudit.get(f) && <Decided of={inAudit.get(f)!} />}
               {Object.keys(external).length > 0 && <span className="muted nowrap">{sourcesOf(f)}</span>}
             </button>
           ))}
@@ -108,7 +108,7 @@ function Findings({ onDemo }: { onDemo: (id: string) => void }) {
           <div className="grow">
             {!current
               ? <Empty icon="check" title={at === 'risks' ? aside.length ? 'Everything else is set aside' : 'No known risk patterns found' : 'Nothing to report'}>{at === 'risks' && <p>That is a good start, not proof of safety: logic errors, economic attacks and missing access rules look like ordinary code to a linter.</p>}</Empty>
-              : <Split key={String(narrow)} vertical={narrow} size={narrow ? 34 : 40}>{[list, <ScanDetail key={keyOf(current)} finding={current} issue={inAudit.get(current)} onDemo={onDemo} />]}</Split>}
+              : <Split key={String(narrow)} vertical={narrow} size={narrow ? 34 : 40}>{[list, <ScanDetail key={keyOf(current)} finding={current} decision={inAudit.get(current)} onDemo={onDemo} />]}</Split>}
           </div>
         </>
       )}

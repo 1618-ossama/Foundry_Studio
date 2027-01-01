@@ -6,14 +6,14 @@ import { compact, int } from '../lib/format'
 import { openPanel, openProblems, useStore } from '../store'
 import { Campaign } from './tests-campaign'
 import { Campaigns } from './tests-campaigns'
-import { Detail, msText, STATUS } from './tests-detail'
+import { Detail, msText, shownAs, STATUS } from './tests-detail'
 import { History } from './tests-history'
 import { Fuzzers } from './tests-fuzzers'
 import { MutationView } from './tests-mutation'
 import { SymbolicView } from './tests-symbolic'
 import { saveReport } from './report'
 import { testReport } from './report-model'
-import { allTests, counts, matchFor, parseResult, type Status, type Suite, type Test } from './tests-model'
+import { allTests, counts, matchFor, parseResult, testedNothing, type Status, type Suite, type Test } from './tests-model'
 import { cancel, fieldError, FIELDS, isBusy, resetFor, run, useTests, type View } from './tests-state'
 import './Tests.css'
 
@@ -105,7 +105,7 @@ export default function Tests() {
 function Results({ suites, tests, narrow, selected, run: last }: { suites: Suite[]; tests: Test[]; narrow: boolean; selected: string | null; run: { result: Record<string, any>; opts: Record<string, unknown>; ms: number; label: string } }) {
   const testDir = useStore((s) => s.project!.test)
   const [filter, setFilter] = useState<Filter>('all')
-  const n = counts(tests)
+  const n = counts(tests), nothing = tests.filter(testedNothing).length
   const select = (id: string) => useTests.setState({ selected: id })
   const test = tests.find((t) => t.id === selected) ?? tests[0]
 
@@ -129,15 +129,15 @@ function Results({ suites, tests, narrow, selected, run: last }: { suites: Suite
     <>
       <div className="tests-overview">
         <Stats>
-          <Stat label="Passed" value={int(n.Success)} />
+          <Stat label="Passed" value={int(n.Success)} sub={nothing > 0 ? `${int(nothing)} tested nothing` : undefined} />
           <Stat label="Failed" value={<b className={cx(n.Failure > 0 && 'bad')}>{int(n.Failure)}</b>} />
           <Stat label="Skipped" value={int(n.Skipped)} />
           <Stat label="Duration" value={msText(last.ms)} sub={last.label} />
         </Stats>
         <div className="tests-matrix" aria-label="One cell per test">
           {tests.map((t) => (
-            <button key={t.id} type="button" className={cx('tests-cell', t.status, t.id === test?.id && 'on')} title={`${t.contract}.${t.name}: ${STATUS[t.status].word}`} aria-label={`${t.contract}.${t.name}: ${STATUS[t.status].word}`} aria-pressed={t.id === test?.id} onClick={() => select(t.id)}>
-              <Icon name={STATUS[t.status].icon} size={11} />
+            <button key={t.id} type="button" className={cx('tests-cell', shownAs(t), t.id === test?.id && 'on')} title={`${t.contract}.${t.name}: ${STATUS[shownAs(t)].word}`} aria-label={`${t.contract}.${t.name}: ${STATUS[shownAs(t)].word}`} aria-pressed={t.id === test?.id} onClick={() => select(t.id)}>
+              <Icon name={STATUS[shownAs(t)].icon} size={11} />
             </button>
           ))}
         </div>
@@ -178,7 +178,7 @@ function Tree({ suites, filter, onFilter, selected, onSelect }: { suites: Suite[
             {s.warnings.map((w) => <div key={w} className="note warning">{w}</div>)}
             {s.tests.map((t) => (
               <button key={t.id} type="button" className={cx('tests-row', t.id === selected && 'on')} aria-current={t.id === selected} tabIndex={t.id === tabStop ? 0 : -1} onClick={() => onSelect(t.id)}>
-                <span className={cx('tests-mark', t.status)} role="img" aria-label={STATUS[t.status].word}><Icon name={STATUS[t.status].icon} size={12} /></span>
+                <span className={cx('tests-mark', shownAs(t))} role="img" aria-label={STATUS[shownAs(t)].word} title={STATUS[shownAs(t)].word}><Icon name={STATUS[shownAs(t)].icon} size={12} /></span>
                 <span className="ellipsis mono" title={t.name}>{t.name}</span>
                 <span className="tests-kind">{t.kind}</span>
                 <span className="tests-num">{t.kind === 'unit' ? `${compact(t.gas ?? 0)} gas` : t.kind === 'setup' ? '' : `${compact(t.runs ?? 0)} runs`}</span>

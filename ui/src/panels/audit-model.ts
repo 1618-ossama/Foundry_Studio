@@ -1,8 +1,10 @@
 // An audit as it is kept in the project's `audit/audit.json`. The file may come from anyone, so it
 // is checked field by field when it is read.
+import type { Anchor, Places } from '../lib/solidity'
 import type { Contract } from '../types'
-import type { Finding as Scanned } from './sec-merge'
+import type { Finding as Scanned, Report } from './sec-merge'
 import { classOf } from './sec-merge'
+import { untested, untestedText, type Test } from './tests-model'
 
 export const FILE = 'audit/audit.json'
 export type Level = 'high' | 'medium' | 'low'
@@ -31,6 +33,8 @@ export interface Issue {
   recommendation: string
   /** What pointed to it: `forge lint: reentrancy-eth`. */
   origin?: string
+  /** The code at `line`, as it was when this was written or last confirmed. Missing in audits of version 0.1.0, which noted only the line. */
+  anchor?: Anchor
   proof?: Proof
 }
 export interface Audit {
@@ -87,6 +91,10 @@ export function parse(text: string): Audit {
       sources: Object.fromEntries(Object.entries(object(r.sources, `${at}.sources`)).map(([k, v]) => [k, str(v, at, 100)])),
     }
   }
+  const anchor = (x: unknown, at: string): Anchor => {
+    const a = object(x, at)
+    return { in: str(a.in, `${at}.in`, 1000), of: str(a.of, `${at}.of`, 64), code: str(a.code, `${at}.code`, 1000), nth: num(a.nth, `${at}.nth`), at: num(a.at, `${at}.at`) }
+  }
   const ids = new Set<string>()
   return {
     version: 1,
@@ -114,6 +122,7 @@ export function parse(text: string): Audit {
         description: str(i.description, `${at}.description`),
         recommendation: str(i.recommendation, `${at}.recommendation`),
         ...(i.origin === undefined ? {} : { origin: str(i.origin, `${at}.origin`, 300) }),
+        ...(i.anchor === undefined ? {} : { anchor: anchor(i.anchor, `${at}.anchor`) }),
         ...(p && {
           proof: {
             path: path(p.path, `${at}.proof.path`), contract: name(p.contract, `${at}.proof.contract`), test: name(p.test, `${at}.proof.test`),
@@ -227,24 +236,81 @@ export function evidence(check: Check, audit: Audit, surface: Surface[] | undefi
 
 export const originOf = (f: Pick<Scanned, 'tool' | 'id'>) => `${f.tool}: ${f.id}`
 
-/** What the audit says about something a scanner reports, if it has been taken up there. */
-export function recorded(f: Scanned, issues: Issue[], all: Scanned[]): Issue | undefined {
-  const from = new Set(f.sources.map(originOf)), file = f.file ?? ''
-  const same = issues.filter((i) => i.origin && from.has(i.origin) && i.file === file)
-  const lines = new Set(f.sources.flatMap((s) => [s.line ?? 0, ...(s.lines ?? [])]))
-  const here = same.find((i) => lines.has(i.line))
-  if (here || same.length !== 1) return here
-  // Lines move when a file is edited. With one of its kind on either side there is no doubt which is meant.
-  return all.filter((x) => (x.file ?? '') === file && x.sources.some((s) => from.has(originOf(s)))).length === 1 ? same[0] : undefined
+/** What the audit says about something a scanner reports. */
+export interface Decision {
+  issue: Issue
+  /** The function is as it was when that was decided. If not, it has to be looked at again. */
+  sure: boolean
+}
+
+/**
+ * What the audit says about the things that scanners report, as far as they have been taken up there. The two are
+ * matched by the code they are about, and never by the line alone: after an edit another finding of the same kind can
+ * stand where the first one was, and would be taken for harmless because that one is.
+ */
+export function decisions(issues: Issue[], all: Scanned[]): Map<Scanned, Decision> {
+  const out = new Map<Scanned, Decision>()
+  let left = issues.filter((i) => i.origin)
+  const match = (sure: boolean, alone: boolean, fits: (i: Issue, r: Report) => boolean) => {
+    const pairs = left.map((i) => ({ i, found: all.filter((f) => !out.has(f) && (f.file ?? '') === i.file && f.sources.some((r) => originOf(r) === i.origin && fits(i, r))) }))
+    for (const { i, found } of pairs) {
+      const f = found.find((x) => !out.has(x))
+      // Where several would do on either side, nobody can tell which is meant.
+      if (f && !(alone && (found.length > 1 || pairs.some((p) => p.i !== i && p.found.includes(f))))) out.set(f, { issue: i, sure })
+    }
+    const taken = new Set([...out.values()].map((d) => d.issue))
+    left = left.filter((i) => !taken.has(i))
+  }
+  const same = (...keys: (keyof Anchor)[]) => (i: Issue, r: Report) => !!i.anchor && !!r.anchor && keys.every((k) => i.anchor![k] === r.anchor![k])
+  match(true, false, same('in', 'of', 'code', 'nth', 'at'))
+  // The function has changed since. It is most likely the same thing, but what was decided may no longer hold.
+  match(false, false, same('in', 'code', 'nth', 'at'))
+  match(false, false, same('in', 'code'))
+  match(false, true, same('in'))
+  // About the project as a whole.
+  match(true, true, (i, r) => !i.file && !r.file)
+  // Only the line was noted.
+  match(false, false, (i, r) => !i.anchor && !!i.file && (r.line === i.line || !!r.lines?.includes(i.line)))
+  match(false, true, (i) => !i.anchor && !!i.file)
+  return out
+}
+
+/** Where the code of an issue is now. */
+export interface Placed { /** Nothing if it is gone. */ line?: number; /** Its function is as it was. */ same: boolean }
+/** `file` is what is there now, or null if it cannot be read. Nothing for an issue that names no line. */
+export function placed(i: Issue, file: Places | null): Placed | undefined {
+  if (!i.file || !i.line) return
+  return i.anchor ? file?.find(i.anchor) ?? { same: false } : { line: i.line, same: false }
+}
+
+/** Why something that was called harmless, or accepted, has to be looked at again. */
+export function outdated(i: Issue, at: Placed | undefined): string | undefined {
+  if ((i.status !== 'rejected' && i.status !== 'accepted') || !at || at.same) return
+  const was = i.status === 'rejected' ? 'set aside' : 'accepted'
+  if (!i.anchor) return `Only the line was noted when this was ${was}. Look whether that is still the code that was meant.`
+  const where = i.anchor.in ? `\`${i.anchor.in}\`` : i.file
+  if (at.line) return `${where} has changed since this was ${was}. Look whether it still holds.`
+  return `The code that was ${was} is no longer there. ${i.status === 'rejected' ? 'If nothing has taken its place, delete this.' : 'If that removed the risk, set the status to Fixed.'}`
 }
 
 const RISK = ['high', 'medium', 'low']
-/** Risks in scope that nobody has decided on: not taken up as a finding, and not set aside. */
-export function undecided(audit: Audit, all: Scanned[] | undefined): Scanned[] {
-  const scope = new Set(audit.scope)
-  return (all ?? [])
-    .filter((f) => RISK.includes(f.severity) && (!scope.size || inScope(scope, f.file)) && !recorded(f, audit.issues, all!))
+/** What nobody has decided on, or only before the code changed. Everything is in one of the two lists, and only in one. */
+export interface Undecided {
+  /** Risks in scope that scanners report, worst first. */
+  reported: Scanned[]
+  /** Called harmless, and not reported now: nobody has scanned yet, or it was written by hand. */
+  changed: Issue[]
+  /** All that is in the audit already. */
+  known: Map<Scanned, Decision>
+}
+export function undecided(audit: Audit, all: Scanned[] = [], places: Record<string, Placed> = {}): Undecided {
+  const scope = new Set(audit.scope), known = decisions(audit.issues, all)
+  const holds = (d?: Decision) => !!d && (d.sure || d.issue.status !== 'rejected')
+  const reported = all
+    .filter((f) => RISK.includes(f.severity) && (!scope.size || inScope(scope, f.file)) && !holds(known.get(f)))
     .sort((a, b) => RISK.indexOf(a.severity) - RISK.indexOf(b.severity))
+  const shown = new Set(reported.map((f) => known.get(f)?.issue))
+  return { reported, known, changed: audit.issues.filter((i) => i.status === 'rejected' && !shown.has(i) && !!outdated(i, places[i.id])) }
 }
 
 /** Rated as the scanner does, until somebody has thought about it. */
@@ -257,9 +323,16 @@ export const rating = (s: Scanned['severity']): Pick<Issue, 'impact' | 'likeliho
 export const stale = (run: ProofRun, now: Record<string, string> | undefined) => !!now && Object.entries(run.sources).some(([file, hash]) => now[file] !== hash)
 export const inScopeHashes = (audit: Audit, all: Record<string, string>) => Object.fromEntries(Object.entries(all).filter(([f]) => inScope(new Set(audit.scope), f)))
 
-export function verdict(shows: Proof['shows'], status: 'Success' | 'Failure' | 'Skipped' | undefined): boolean | null {
-  if (status !== 'Success' && status !== 'Failure') return null
-  return (status === 'Success') === (shows === 'passes')
+/** What a run of the proof says about the flaw. Nothing if the test did not get far enough, or passed without having tested anything. */
+export function outcome(p: Proof, t: Test | undefined): Pick<ProofRun, 'reproduced' | 'reason'> {
+  const none = (reason: string) => ({ reproduced: null, reason })
+  if (!t) return none(`Forge found no test ${p.contract}.${p.test} in ${p.path}.`)
+  if (t.kind === 'setup') return none(`setUp failed: ${t.reason ?? 'no reason given'}`)
+  if (t.status === 'Skipped') return none('The test skips itself. Write its steps, then remove vm.skip.')
+  const u = untested(t)
+  if (u?.nothing) return none(`${untestedText(u)} That says nothing about the flaw.`)
+  const reason = t.reason ?? (u && untestedText(u))
+  return { reproduced: (t.status === 'Success') === (p.shows === 'passes'), ...(reason ? { reason } : {}) }
 }
 
 /** Does what the proof says fit the status? Returns what is wrong. */
@@ -267,7 +340,8 @@ export function mismatch(i: Issue, now?: Record<string, string>): string | undef
   const last = i.proof?.last
   if (i.status === 'fixed') {
     if (!i.proof) return 'Marked as fixed, but no test proves it.'
-    if (!last || last.reproduced === null) return 'Marked as fixed, but its proof has not been run.'
+    if (!last) return 'Marked as fixed, but its proof has not been run.'
+    if (last.reproduced === null) return 'Marked as fixed, but the last run of its proof had no result.'
     if (last.reproduced) return 'Marked as fixed, but the proof still shows the flaw.'
     if (stale(last, now)) return 'The source has changed since the fix was proven. Run the proof again.'
   }

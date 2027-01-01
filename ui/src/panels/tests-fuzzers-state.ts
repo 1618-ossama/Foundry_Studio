@@ -5,6 +5,7 @@ import { errText } from '../lib/format'
 import { get, useStore } from '../store'
 import type { Contract } from '../types'
 import type { FuzzProgress, FuzzRun, FuzzTool, FuzzerStatus, Fuzzed } from './fuzz-types'
+import { unfinished } from './tests-fuzzers-model'
 import { useTests } from './tests-state'
 
 export interface FuzzForm { tool: FuzzTool; contract: string; mode: FuzzRun['mode']; seconds: string; workers: string; sequence: string; corpus: boolean }
@@ -21,6 +22,8 @@ export interface FuzzerRun {
   stopping: boolean
   samples: FuzzProgress[]
   result?: Fuzzed
+  /** Functions that no call got to the end of, if only the lines that ran can tell. */
+  unfinished?: string[]
   error?: { message: string; detail?: string }
 }
 interface State { root: string | null; form: FuzzForm; status?: FuzzerStatus[]; statusError?: string; run: FuzzerRun | null }
@@ -56,7 +59,10 @@ export async function startFuzzer(contract: Contract) {
   useTests.setState({ campaigning: true })
   const finish = (m: Partial<FuzzerRun>) => get().project?.root === root && put((s) => ({ run: s.run && { ...s.run, ...m, running: false, stopping: false } }))
   try {
-    finish({ result: await call<Fuzzed>('fuzzers.run', request) })
+    // As it is compiled: it may be edited during the run.
+    const text = call<string>('project.read', { path: contract.source }).catch(() => '')
+    const result = await call<Fuzzed>('fuzzers.run', request)
+    finish({ result, unfinished: result.functions ? [] : unfinished(contract, request.mode, await text, result.lcov) })
   } catch (e) {
     finish(useFuzzers.getState().run?.stopping ? {} : { error: { message: errText(e), detail: (e as { detail?: string }).detail } })
   } finally {

@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- x86-64 Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or later) and a graphical session.
+- x86-64 Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or later) and a graphical session. The files for ARM (`aarch64`) are experimental.
 - Foundry, unless you use the `-full` AppImage. Tested with 1.11.0; 1.10 works too. Other releases often work; *Settings* says so if yours is of another line.
 - Internet only for: downloading a Solidity compiler the first time a version is needed, and forking a remote chain. The labs and experiments ship precompiled and work offline.
 

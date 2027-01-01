@@ -40,9 +40,57 @@ contract BrokenTest is Test {
     }
 }
 `
+// Nobody opens it, so \`put\` and \`take\` always revert.
+const SHUT = `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+import {Test} from "forge-std/Test.sol";
+
+contract Shut {
+    bool open;
+    uint256 public n;
+
+    function put(uint256 x) public {
+        require(open, "closed");
+        n = x;
+    }
+}
+
+contract Half is Shut {
+    function small(uint8 x) external {
+        n = x % 4;
+    }
+}
+
+contract HollowTest is Test {
+    Shut s;
+
+    function setUp() public {
+        s = new Shut();
+        targetContract(address(s));
+    }
+
+    function invariant_Small() public view {
+        assertLt(s.n(), 5);
+    }
+}
+
+contract HalfTest is Test {
+    Half h;
+
+    function setUp() public {
+        h = new Half();
+        targetContract(address(h));
+    }
+
+    function invariant_Small() public view {
+        assertLt(h.n(), 5);
+    }
+}
+`
 const picking = (panel) => (name) => panel.locator('.tests-row', { hasText: name }).first().click()
 
-async function tests({ page, rpc, open, project, inPage, node }) {
+async function tests({ page, rpc, open, project, inPage, node, shot }) {
   const panel = await open('tests')
   await panel.getByText('No project open').waitFor()
   const root = await project('starter')
@@ -121,6 +169,35 @@ async function tests({ page, rpc, open, project, inPage, node }) {
   await panel.getByLabel('Fork URL').fill('')
   await panel.getByLabel('Contract filter (regex)').fill('')
   step('cancelling a long run; fork tests')
+
+  // Forge says that both pass.
+  writeFileSync(`${root}/test/Shut.t.sol`, SHUT)
+  await panel.getByLabel('Contract filter (regex)').fill('^(Hollow|Half)Test$')
+  await run()
+  assert.match(await flat(panel.locator('.stats').first()), /Passed \| 2 \| 1 tested nothing \| Failed \| 0/)
+  // The one to look at is shown without being asked for.
+  const detail = panel.locator('.pad', { has: page.locator('h2.tests-title') })
+  await detail.getByText('Tested nothing', { exact: true }).waitFor()
+  assert.match(await flat(detail), /HollowTest[^]*Each of the [\d,]+ calls reverted, so nothing was tested\./)
+  assert.deepEqual(await panel.locator('.tests-cell').evaluateAll((l) => l.map((c) => c.getAttribute('aria-label')).sort()), ['HalfTest.invariant_Small(): Passed', 'HollowTest.invariant_Small(): Tested nothing'])
+  await shot('tests-nothing')
+  await panel.getByRole('button', { name: 'HalfTest.invariant_Small(): Passed' }).click()
+  await detail.getByText('No call of Half.put succeeded, so what it does was not tested.').waitFor()
+  assert.equal(await detail.getByText('Tested nothing', { exact: true }).count(), 0)
+  const home = await open('home')
+  assert.match(await flat(home.locator('.stat', { hasText: 'Last test run' })), /2 passed, 0 failed \| .*1 tested nothing/)
+  await open('tests')
+  await panel.getByRole('tab', { name: 'Seed sweep' }).click()
+  await panel.getByLabel('Test').last().selectOption({ label: 'HollowTest.invariant_Small (invariant)' })
+  await panel.getByLabel('Seeds').fill('2')
+  await panel.getByRole('button', { name: 'Run seed sweep' }).click()
+  await until(async () => (await panel.locator('.tests-scroll tbody tr').count()) === 2, 'two seeds', 60_000)
+  assert.deepEqual(await panel.locator('.tests-scroll tbody .badge').allInnerTexts(), ['Tested nothing', 'Tested nothing'])
+  await panel.getByRole('tab', { name: /History/ }).click()
+  assert.match(await flat(panel.locator('tr', { hasText: 'HollowTest.invariant_Small' })), /Not run → Tested nothing/)
+  await panel.getByRole('tab', { name: 'Results' }).click()
+  await panel.getByLabel('Contract filter (regex)').fill('')
+  step('an invariant whose calls all reverted has tested nothing, and says so')
 
   await panel.getByLabel('Test name filter (regex)').fill('nothing_matches')
   await run()

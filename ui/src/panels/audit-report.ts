@@ -1,7 +1,7 @@
 // The report: Markdown first, and the same text as a page that needs nothing else.
-import { bySeverity, CHECKLIST, inScopeHashes, mismatch, SEVERITIES, severity, type Audit, type Issue } from './audit-model'
+import { bySeverity, CHECKLIST, inScopeHashes, mismatch, outdated, SEVERITIES, severity, type Audit, type Issue, type Placed } from './audit-model'
 
-export interface Context { sources: Record<string, string>; tools: string[]; /** Milliseconds. */ now: number; /** The code of each proof's file, or null where it cannot be read. */ proofs?: Record<string, string | null> }
+export interface Context { sources: Record<string, string>; tools: string[]; /** Milliseconds. */ now: number; /** The code of each proof's file, or null where it cannot be read. */ proofs?: Record<string, string | null>; /** Where the code of each finding is now. */ places?: Record<string, Placed> }
 
 export interface Facts {
   proofs: Record<string, string | null>
@@ -66,21 +66,22 @@ function proofLine(i: Issue, sources: Record<string, string>): string {
   return `${name}, which ${how}. ${last}${wrong ? ` **${wrong}**` : ''}`
 }
 
-/** What still keeps the report from being complete. */
-export function gaps(a: Audit, sources?: Record<string, string>, /** Reported by scanners. */ undecided = 0): string[] {
+/** What still keeps the report from being complete. `undecided` are things that scanners report, `changed` those set aside before their code changed. */
+export function gaps(a: Audit, { sources, places = {}, undecided = 0, changed = 0 }: { undecided?: number; changed?: number } & Partial<Pick<Context, 'sources' | 'places'>> = {}): string[] {
   const real = a.issues.filter((i) => i.status !== 'rejected')
   const todo = CHECKLIST.filter((c) => (a.checklist[c.id]?.answer ?? 'todo') === 'todo').length
   return [
     !a.scope.length && 'No contract is in scope.',
     undecided > 0 && `${undecided} thing${undecided === 1 ? ' that scanners report is' : 's that scanners report are'} not decided on. Under Findings, add ${undecided === 1 ? 'it' : 'them'} or say that ${undecided === 1 ? 'it is' : 'they are'} no flaw.`,
+    changed > 0 && `${changed} thing${changed === 1 ? ' was' : 's were'} set aside before the code changed. Under Findings, look whether that still holds.`,
     todo > 0 && `${todo} of ${CHECKLIST.length} checklist topics are not checked.`,
     ...real.filter((i) => !i.title.trim() || !i.description.trim()).map((i) => `${i.id} has no ${i.title.trim() ? 'description' : 'title'}.`),
     ...real.filter((i) => !i.proof && ['critical', 'high'].includes(severity(i)) && i.status !== 'fixed').map((i) => `${i.id} is ${WORD[severity(i)].toLowerCase()} and has no proof.`),
-    ...real.flatMap((i) => { const m = mismatch(i, sources); return m ? [`${i.id}: ${m}`] : [] }),
+    ...real.flatMap((i) => [mismatch(i, sources), outdated(i, places[i.id])].filter(Boolean).map((m) => `${i.id}: ${m}`)),
   ].filter((x): x is string => !!x)
 }
 
-export function markdown(a: Audit, { sources, tools, now, proofs = {} }: Context): string {
+export function markdown(a: Audit, { sources, tools, now, proofs = {}, places = {} }: Context): string {
   const code = (i: Issue) => {
     const path = i.proof?.path
     if (!path || proofs[path] === undefined) return []
@@ -88,6 +89,7 @@ export function markdown(a: Audit, { sources, tools, now, proofs = {} }: Context
     return text === null ? [`The file ${inCode(path)} could not be read.`] : codeBlock(path, text)
   }
   const real = bySeverity(a.issues.filter((i) => i.status !== 'rejected'))
+  const line = (i: Issue) => places[i.id]?.line ?? i.line
   const files = inScopeHashes(a, sources)
   const out = [
     `# Security review: ${cell(a.title)}`,
@@ -103,7 +105,8 @@ export function markdown(a: Audit, { sources, tools, now, proofs = {} }: Context
     '## Findings',
     ...(real.length ? real.flatMap((i) => [
       `### ${i.id}: ${cell(i.title) || 'Untitled'}`,
-      [`- **Severity:** ${WORD[severity(i)]}${i.impact === 'none' ? '' : ` (impact ${i.impact}, likelihood ${i.likelihood})`}`, `- **Status:** ${STATUS[i.status]}`, ...(i.file ? [`- **Where:** \`${i.file}${i.line ? `:${i.line}` : ''}\``] : [])].join('\n'),
+      [`- **Severity:** ${WORD[severity(i)]}${i.impact === 'none' ? '' : ` (impact ${i.impact}, likelihood ${i.likelihood})`}`, `- **Status:** ${STATUS[i.status]}`, ...(i.file ? [`- **Where:** \`${i.file}${line(i) ? `:${line(i)}` : ''}\``] : [])].join('\n'),
+      ...(outdated(i, places[i.id]) ? [`**${outdated(i, places[i.id])}**`] : []),
       closed(i.description.trim()) || '*No description.*',
       ...(i.recommendation.trim() ? [`**Recommendation.** ${closed(i.recommendation.trim())}`] : []),
       `**Proof.** ${proofLine(i, sources)}`,

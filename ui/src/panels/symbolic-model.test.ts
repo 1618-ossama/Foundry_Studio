@@ -12,6 +12,9 @@ it('tells the outcomes apart, worst first', () => {
     'check_Bad(uint256)': entry({ status: 'fail_counterexample', replay: { status: 'confirmed' } }),
     'check_Odd(uint256)': entry(undefined),
   } } })
+  // Forge 1.10.1 and 1.11.0 say this of a property that never gets to an assertion.
+  const [never] = readProperties({ 'test/A.t.sol:A': { test_results: { 'check_Never(uint256)': { status: 'Failure', kind: { Unit: { gas: 0 } }, symbolic: { status: 'incomplete', incomplete: { kind: 'revert_all', reason: 'all symbolic paths reverted' } } } } } })
+  expect([never.outcome, never.advice]).toEqual(['undecided', expect.stringMatching(/^Every path reverted before an assertion/)])
   expect(found.map((p) => [p.test.fn, p.outcome])).toEqual([['check_Bad', 'broken'], ['check_Odd', 'failed'], ['check_Slow', 'undecided'], ['check_Loop', 'undecided'], ['check_Ok', 'proved']])
   expect(found[0].confirmed).toBe(true)
   expect([found[2].advice, found[3].advice]).toEqual([expect.stringMatching(/out of time/), expect.stringMatching(/iterations/)])

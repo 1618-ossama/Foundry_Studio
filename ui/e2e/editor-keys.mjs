@@ -1,6 +1,6 @@
 // The editor by keyboard: the ways out of it, going to a file, back and forward, and tests from their
 // own lines. Lines are worked out from the sample's sources, not read off the screen.
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, step, until, withStudio } from './harness.mjs'
 
@@ -264,6 +264,29 @@ await withStudio(async ({ page, project, inPage, open, shot }) => {
   await shot('keys-marks')
   await shows(lineOf(test, 'function invariant_Solvent'), 'play', 'bug')
   step('marks run one test or a contract, save first, and show how it ended')
+
+  // It passes, as every call reverts. That is not the mark of a test that passed.
+  const hollow = `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+import {Test} from "forge-std/Test.sol";
+contract Shut { uint256 n; function put(uint256 x) external { n = x; revert("closed"); } }
+contract HollowTest is Test {
+    function setUp() public { targetContract(address(new Shut())); }
+    function invariant_Nothing() public pure { assertTrue(true); }
+}
+`
+  writeFileSync(join(root, 'test/Hollow.t.sol'), hollow)
+  await inPage(() => window.studio.refreshFiles())
+  await openAt('test/Hollow.t.sol', 1)
+  await press(lineOf(hollow, 'function invariant_Nothing'), 0)
+  await page.locator('[data-panel="tests"]').waitFor()
+  await inPage(() => window.studio.openPanel('editor'))
+  await selected('test/Hollow.t.sol').waitFor()
+  await shows(lineOf(hollow, 'function invariant_Nothing'), 'warning', 'bug')
+  await shows(lineOf(hollow, 'contract HollowTest'), 'warning')
+  await shot('keys-marks-nothing')
+  await openAt('test/Vault.t.sol', 1)
+  step('a test that tested nothing has a mark of its own')
 
   // While tests run, the marks do nothing.
   await inPage(async () => (await import('/src/panels/tests-state.ts')).useTests.setState({ running: 'something' }))

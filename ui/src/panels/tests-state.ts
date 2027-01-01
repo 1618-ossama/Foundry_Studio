@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import { call } from '../backend'
 import { errText } from '../lib/format'
 import { build, get, loadContracts, openPanel, set, useStore, type Job, type TestRun } from '../store'
-import { allTests, escapeGlob, escapeRegex, gasOf, parseResult, slim, toShow, type Status, type Test } from './tests-model'
+import { allTests, escapeGlob, escapeRegex, gasOf, parseResult, slim, testedNothing, toShow, type Status, type Test } from './tests-model'
 
 export const FIELDS = [
   { key: 'matchPath', label: 'Path glob', placeholder: 'test/Vault*' },
@@ -28,7 +28,7 @@ export function fieldError(key: FieldKey, value: string): string | undefined {
   if (key === 'fuzzSeed' && !/^(0x[0-9a-f]{1,64}|\d+)$/i.test(v)) return 'Number or 0x hex'
 }
 
-export interface SweepRow { seed: string; status: Status; runs?: number; mean?: number; median?: number; calls?: number; reverts?: number; reason?: string; ms: number }
+export interface SweepRow { seed: string; status: Status; /** It passed without a call that succeeded. */ nothing: boolean; runs?: number; mean?: number; median?: number; calls?: number; reverts?: number; reason?: string; ms: number }
 export interface Sweep { target: Test; total: number; rows: SweepRow[]; running: boolean; error?: string }
 
 export interface Survivor { file: string; line: number; column: number; original: string; mutant: string }
@@ -208,7 +208,7 @@ export async function sweep(target: Test, total: number) {
       const found = allTests(parseResult(await forgeTest({ ...base, fuzzSeed: seed })))
       const t = found.find((x) => x.name === target.name) ?? found.find((x) => x.status === 'Failure')
       if (!t) throw new Error(`Forge ran no test called ${target.name}. Run all tests again to refresh the list.`)
-      const row: SweepRow = { seed, status: t.status, runs: t.runs, mean: gasOf(t), median: t.kind === 'fuzz' && t.runs ? t.median : undefined, calls: t.calls, reverts: t.reverts, reason: t.reason, ms: performance.now() - started }
+      const row: SweepRow = { seed, status: t.status, nothing: testedNothing(t), runs: t.runs, mean: gasOf(t), median: t.kind === 'fuzz' && t.runs ? t.median : undefined, calls: t.calls, reverts: t.reverts, reason: t.reason, ms: performance.now() - started }
       patch({ rows: [...useTests.getState().sweep!.rows, row] })
     }
   } catch (e) {

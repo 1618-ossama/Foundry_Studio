@@ -5,7 +5,7 @@ import { compact, int } from '../lib/format'
 import { build, debug, toast, useStore, type Label } from '../store'
 import { entryCalls, entryTest, readProgress, replayFile, targets, title, type Broken, type Entry, type Sample, type Target } from './tests-campaigns-model'
 import { campaignJob, clearCorpus, forgetFailures, loadCorpus, minimiseCorpus, minimiseEntry, replayEntry, request, resetFor, startCampaign, stopCampaign, useCampaigns, type CampaignRun } from './tests-campaigns-state'
-import { msText, StatusBadge } from './tests-detail'
+import { msText, shownAs, StatusBadge, UntestedNote } from './tests-detail'
 import { allTests, exactly, parseResult, regressionTest, type Call, type Test } from './tests-model'
 import { Sequence } from './tests-sequence'
 import { useTests } from './tests-state'
@@ -148,8 +148,9 @@ function Totals({ test: t, run }: { test: Test; run: CampaignRun }) {
   const step = () => debug({ kind: 'test', name: t.name, labels: labels(example?.calls ?? []), opts: { ...run.opts, fuzzSeed: seed ?? run.opts.fuzzSeed, ...exactly(t) } })
   return (
     <div className="stack">
-      <div className="row"><StatusBadge status={t.status} /><b className="mono tests-wrap">{t.name}</b><span className="muted">{msText(t.ms)}</span></div>
+      <div className="row"><StatusBadge as={shownAs(t)} /><b className="mono tests-wrap">{t.name}</b><span className="muted">{msText(t.ms)}</span></div>
       {t.reason && <ErrorBox error={t.reason} />}
+      <UntestedNote test={t} />
       <Stats>
         <Stat label="Runs" value={int(t.runs ?? 0)} />
         {t.calls !== undefined && <Stat label="Calls" value={int(t.calls)} />}
@@ -181,16 +182,24 @@ function Saved({ target, disabled }: { target: Target; disabled: boolean }) {
   )
 }
 
-function CorpusList({ target, disabled }: { target: Target; disabled: boolean }) {
+function CorpusList({ target, disabled: busy }: { target: Target; disabled: boolean }) {
   const corpus = useCampaigns((s) => (s.corpus?.id === target.id ? s.corpus : undefined))
   const [shown, setShown] = useState(PAGE)
   const [open, setOpen] = useState<string>()
   const [asking, setAsking] = useState(false)
+  const [compacting, setCompacting] = useState(false)
+  // Forge reads the corpus then, and what it keeps takes its place.
+  const disabled = busy || compacting
   useEffect(() => { setShown(PAGE); setOpen(undefined) }, [target.id])
   const data = corpus?.data
   const compactCorpus = async () => {
-    const r = await minimiseCorpus(target)
-    toast('info', `Kept ${r.after} of ${r.before} entries`)
+    setCompacting(true)
+    try {
+      const r = await minimiseCorpus(target)
+      toast('info', `Kept ${r.after} of ${r.before} entries`)
+    } finally {
+      setCompacting(false)
+    }
   }
   return (
     <Section

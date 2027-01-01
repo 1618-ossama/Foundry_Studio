@@ -3,7 +3,7 @@ import { LineChart } from '../components/charts'
 import { Empty, Field, Select } from '../components/ui'
 import { clock, int } from '../lib/format'
 import { useStore, type TestRun } from '../store'
-import { msText, STATUS } from './tests-detail'
+import { msText, shownAs, STATUS } from './tests-detail'
 import { allTests, counts, gasOf, parseResult, type Test } from './tests-model'
 
 const conditions = (r: TestRun) => Object.entries(r.opts).map(([k, v]) => `${k}=${v}`).join('  ')
@@ -60,6 +60,7 @@ export function History() {
   )
 }
 
+const word = (t?: Test) => (t ? STATUS[shownAs(t)].word : 'Not run')
 function Compare({ a, b, na, nb }: { a: Test[]; b: Test[]; na: number; nb: number }) {
   const left = new Map(a.map((t) => [t.id, t])), right = new Map(b.map((t) => [t.id, t]))
   const rows = [...new Set([...left.keys(), ...right.keys()])]
@@ -69,8 +70,7 @@ function Compare({ a, b, na, nb }: { a: Test[]; b: Test[]; na: number; nb: numbe
       return { id, t: (q ?? p)!, p, q, gp, gq, d: gp !== undefined && gq !== undefined ? gq - gp : undefined }
     })
     // Status changes first, then the largest gas movements.
-    .sort((x, y) => Number(y.p?.status !== y.q?.status) - Number(x.p?.status !== x.q?.status) || Math.abs(y.d ?? 0) - Math.abs(x.d ?? 0))
-  const word = (t?: Test) => (t ? STATUS[t.status].word : 'Not run')
+    .sort((x, y) => Number(word(y.p) !== word(y.q)) - Number(word(x.p) !== word(x.q)) || Math.abs(y.d ?? 0) - Math.abs(x.d ?? 0))
   return (
     <div className="tests-scroll">
       <table className="table">
@@ -79,7 +79,7 @@ function Compare({ a, b, na, nb }: { a: Test[]; b: Test[]; na: number; nb: numbe
           {rows.map(({ id, t, p, q, gp, gq, d }) => (
             <tr key={id}>
               <td className="tests-wrap">{t.contract}.{t.name.replace(/\(.*/, '')}</td>
-              <td className="nowrap">{p?.status === q?.status ? <span className="muted">{word(q)}</span> : <b>{word(p)} → {word(q)}</b>}</td>
+              <td className="nowrap">{word(p) === word(q) ? <span className="muted">{word(q)}</span> : <b>{word(p)} → {word(q)}</b>}</td>
               <td className="num">{gp === undefined ? '—' : int(gp)}</td>
               <td className="num">{gq === undefined ? '—' : int(gq)}</td>
               <td className="num nowrap">{d === undefined ? '—' : d === 0 ? '0' : `${delta(d)}${gp ? ` (${d > 0 ? '+' : ''}${((d / gp) * 100).toFixed(1)}%)` : ''}`}</td>

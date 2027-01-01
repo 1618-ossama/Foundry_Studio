@@ -59,6 +59,8 @@ describe('tests in a file', () => {
     expect(outcomeOf(found, 'VaultTest', 'test_one')).toMatchObject({ status: 'Success', opts: { fuzzSeed: '2' } })
     expect(outcomeOf(found, 'VaultTest', 'test_two')).toMatchObject({ status: 'Success', opts: { fuzzSeed: '1' } })
     expect(outcomeOf(found, 'VaultTest', 'test_new')).toBeUndefined()
+    const empty = outcomes([{ at: 0, label: '', ms: 0, opts: {}, result: { 'test/Vault.t.sol:VaultTest': { test_results: { 'invariant_solvent()': { status: 'Success', kind: { Invariant: { runs: 1, calls: 5, reverts: 5, metrics: {} } } } } } } }], 'test/Vault.t.sol')
+    expect(outcomeOf(empty, 'VaultTest', 'invariant_solvent')).toMatchObject({ status: 'Success', nothing: 'Each of the 5 calls reverted, so nothing was tested.' })
     const broken = outcomes([run('4', 'test/Vault.t.sol', { 'setUp()': 'Failure' })], 'test/Vault.t.sol')
     expect(outcomeOf(broken, 'VaultTest', 'test_one')?.status).toBe('Failure')
   })

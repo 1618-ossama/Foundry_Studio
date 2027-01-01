@@ -5,6 +5,7 @@ import { Button, Empty, ErrorBox, Field, Hash, Input, Section, Stat, Stats } fro
 import { rpc } from '../lib/chain'
 import { errText, eth, int, short } from '../lib/format'
 import { adoptProject, build, closeProject, openFile, openPanel, openProblems, openProject, openTx, set, useBuild, useChainState, useStore, type Project, type TestRun } from '../store'
+import { allTests, parseResult, testedNothing } from './tests-model'
 import type { RpcBlock, RpcTx } from '../types'
 import './Home.css'
 
@@ -123,7 +124,7 @@ function Welcome() {
 function summarize(run: TestRun) {
   const results = Object.values(run.result ?? {}).flatMap((suite: any) => Object.values<any>(suite?.test_results ?? {}))
   const count = (status: string) => results.filter((r) => r.status === status).length
-  return { passed: count('Success'), failed: count('Failure'), skipped: count('Skipped') }
+  return { passed: count('Success'), failed: count('Failure'), skipped: count('Skipped'), nothing: allTests(parseResult(run.result ?? {})).filter(testedNothing).length }
 }
 
 function Chain() {
@@ -220,7 +221,7 @@ function Dashboard({ project }: { project: Project }) {
       </div>
       <Stats>
         <Stat label="Contracts" value={own.length} sub={building ? 'building…' : contracts.length ? undefined : 'build to list them'} />
-        <Stat label="Last test run" value={tests ? `${tests.passed} passed, ${tests.failed} failed` : 'Not run'} sub={tests && `${run.label}${tests.skipped ? `, ${tests.skipped} skipped` : ''}`} />
+        <Stat label="Last test run" value={tests ? `${tests.passed} passed, ${tests.failed} failed` : 'Not run'} sub={tests && `${run.label}${tests.nothing ? `, ${tests.nothing} tested nothing` : ''}${tests.skipped ? `, ${tests.skipped} skipped` : ''}`} />
         <Stat label="Last build" value={built.title} sub={built.state === 'ok' ? `${built.short}, ${warned}` : built.state === 'errors' ? warned : built.text} />
         <Stat label="Node" value={running ? `Block ${head ? int(head.number) : '…'}` : 'Stopped'} sub={running ? `${managed ? 'Anvil' : 'attached'}, ${accounts} accounts` : undefined} />
       </Stats>

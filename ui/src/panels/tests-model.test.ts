@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { allTests, escapeGlob, matchFor, parseDuration, parseResult, regressionTest, slim, toFrame, toShow, type Test } from './tests-model'
+import { allTests, escapeGlob, listed, matchFor, parseDuration, parseResult, regressionTest, slim, testedNothing, toFrame, toShow, untested, untestedText, type Test } from './tests-model'
 
 const call = { sender: '0x1804c8ab1f12e6bbf3894d4083f33e07309d1f38', addr: '0x5615deb798bb3e4dfa0139dfa1b3d433cc23b72f', calldata: '0x371303c0', contract_name: 'test/A.t.sol:H', func_name: 'inc', args: '' }
 const result = {
@@ -68,4 +68,38 @@ it('a path as a glob matches only that path', () => {
   expect(escapeGlob('test/Vault.t.sol')).toBe('test/Vault.t.sol')
   // Both releases of Forge take these for the names they were made of.
   expect(['test/B[1].t.sol', 'test/a{b/C*?.t.sol'].map(escapeGlob)).toEqual(['test/B\\[1\\].t.sol', 'test/a\\{b/C\\*\\?.t.sol'])
+})
+
+describe('a pass that tested nothing', () => {
+  /** The figures are those of Forge 1.10.1 and 1.11.0. */
+  const campaign = (k: object, status = 'Success') => allTests(parseResult({ 'test/Inv.t.sol:Inv': { test_results: { 'invariant_zero()': { status, kind: { Invariant: { runs: 8, workers: 1, failed_corpus_replays: 0, ...k } } } } } }))[0]
+  const m = (calls: number, reverts: number, discards = 0) => ({ calls, reverts, discards })
+  const said = (t: Test) => { const u = untested(t); return u && [testedNothing(t), untestedText(u)] }
+
+  it('is one in which every call reverted', () => {
+    expect(said(campaign({ calls: 1160, reverts: 1160, metrics: { 'src/Locked.sol:Locked.deposit': m(579, 579), 'src/Locked.sol:Locked.withdraw': m(581, 581) } }))).toEqual([true, 'Each of the 1,160 calls reverted, so nothing was tested.'])
+    // `show_metrics = false` in foundry.toml.
+    expect(said(campaign({ calls: 40, reverts: 40, metrics: {} }))).toEqual([true, 'Each of the 40 calls reverted, so nothing was tested.'])
+    // Turned away by vm.assume or reverted. The campaign's own count leaves out the first.
+    expect(said(campaign({ calls: 160, reverts: 160, metrics: { 'test/Inv.t.sol:Picky.never': m(612, 0, 612), 'test/Inv.t.sol:Picky.rarely': m(625, 160, 465) } }))?.[0]).toBe(true)
+    // With a depth of 0.
+    expect(said(campaign({ calls: 0, reverts: 0, metrics: {} }))).toEqual([true, 'No call was made, so nothing was tested.'])
+  })
+  it('names the functions of which no call succeeded, where others did', () => {
+    const half = campaign({ calls: 160, reverts: 51, metrics: { 'src/Locked.sol:Half.empty': m(57, 0), 'src/Locked.sol:Half.withdraw': m(51, 51), 'src/Locked.sol:Half.deposit': m(52, 0) } })
+    expect(said(half)).toEqual([false, 'No call of Half.withdraw succeeded, so what it does was not tested.'])
+    expect(untestedText({ nothing: false, calls: 9, never: ['A.a', 'A.b', 'A.c'] })).toBe('No call of A.a, A.b and A.c succeeded, so what they do was not tested.')
+    expect(listed([])).toBe('')
+  })
+  it('is not said of anything else', () => {
+    expect(said(campaign({ calls: 160, reverts: 51, metrics: {} }))).toBeUndefined()
+    expect(said(campaign({ calls: 160, reverts: 159, metrics: { 'a:A.f': m(160, 159) } }))).toBeUndefined()
+    expect(said(campaign({ calls: 160, reverts: 160, metrics: {} }, 'Failure'))).toBeUndefined()
+    const other = allTests(parseResult({ 'test/A.t.sol:A': { test_results: { 'test_a()': { status: 'Success', kind: { Unit: { gas: 1 } } }, 'testFuzz_b(uint256)': { status: 'Success', kind: { Fuzz: { runs: 256, mean_gas: 1, median_gas: 1 } } } } } }))
+    expect(other.map(said)).toEqual([undefined, undefined])
+  })
+  it('is what comes up after a run without failures', () => {
+    const fine = { ...campaign({ calls: 9, reverts: 0, metrics: {} }), id: 'fine' }, empty = { ...campaign({ calls: 9, reverts: 9, metrics: {} }), id: 'empty' }, failed = { ...fine, id: 'failed', status: 'Failure' as const }
+    expect([toShow([fine, empty], null)?.id, toShow([fine, empty, failed], null)?.id, toShow([fine, empty], 'fine')?.id]).toEqual(['empty', 'failed', 'fine'])
+  })
 })

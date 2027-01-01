@@ -1,8 +1,8 @@
 import { decodeFunctionData, parseAbi, toFunctionSignature, type Abi, type AbiFunction } from 'viem'
 import { describe, expect, it } from 'vitest'
 import type { Contract } from '../types'
-import type { FuzzStep, FuzzTest } from './fuzz-types'
-import { calldata, finding, fuzzReport, passed, proofOf, properties, relative, replayOf, sequenceTest, targets, valueText, verdict } from './tests-fuzzers-model'
+import type { FuzzEnded, FuzzStep, FuzzTest } from './fuzz-types'
+import { calldata, finding, fuzzReport, passed, proofOf, properties, relative, replayOf, sequenceTest, targets, unfinished, untried, untriedText, valueText, verdict, type Untried } from './tests-fuzzers-model'
 
 const abi = parseAbi([
   'struct Pair { uint128 a; string note; }',
@@ -36,9 +36,10 @@ describe('choosing contracts', () => {
     contract('ATest', { source: 'test/A.t.sol', test: true, abi: [fn('setUp'), fn('test_a')] }),
     contract('Harness', { source: 'test/Harness.t.sol', test: true }),
     contract('StudioReplay'),
+    contract('OnlyJudges', { abi: abi.filter((f) => f.type === 'function' && f.name === 'property_small') }),
   ]
   it('needs a property and a constructor without arguments', () => {
-    expect(targets(all, 'property').map((c) => c.name)).toEqual(['Harness', 'Prop'])
+    expect(targets(all, 'property').map((c) => c.name)).toEqual(['Harness', 'OnlyJudges', 'Prop'])
   })
   it('takes any such contract for assertions, but no Forge test', () => {
     expect(targets(all, 'assertion').map((c) => c.name)).toEqual(['Harness', 'Prop', 'Plain'])
@@ -128,12 +129,90 @@ describe('the Forge test', () => {
 
 describe('words for results', () => {
   const t = (status: FuzzTest['status']): FuzzTest => ({ name: 'property_small()', status, reason: null, sequence: [] })
+  const word = (s: FuzzTest['status'], calls: number, u?: Untried) => verdict(t(s), calls, 'property', u).word
   it('never calls what held proven', () => {
-    expect(verdict(t('passed'), 12345).word).toBe('Not broken in 12,345 calls')
-    expect(verdict(t('passed'), 1).word).toBe('Not broken in 1 call')
-    expect(verdict(t('passed'), 0).word).toBe('Not judged')
-    expect(verdict(t('error'), 9).word).toBe('Not judged')
-    expect(verdict(t('failed'), 0).word).toBe('Broken')
+    expect(word('passed', 12345)).toBe('Not broken in 12,345 calls')
+    expect(word('passed', 1)).toBe('Not broken in 1 call')
+    expect(word('passed', 0)).toBe('Not judged')
+    expect(word('error', 9)).toBe('Not judged')
+    expect(word('failed', 0)).toBe('Broken')
+  })
+  it('says when nothing was tested, as every call reverted', () => {
+    const shut = { name: 'put(uint256)', calls: 9, reverts: 9, reason: 'Closed' }, half = { name: 'take()', calls: 9, reverts: 8, reason: 'paused' }
+    const idle = { name: 'idle()', calls: 0, reverts: 0, reason: null }
+    const of = (functions: FuzzEnded[]) => untried(contract('Prop'), { functions, calls: 99 })
+    expect([of([]), of([half, idle])]).toEqual([undefined, undefined])
+    expect(of([half, shut])).toEqual({ nothing: false, sure: true, calls: 18, never: [shut] })
+    expect(of([shut, idle])).toEqual({ nothing: true, sure: true, calls: 9, never: [shut] })
+    expect(word('passed', 9, of([shut, idle]))).toBe('Tested nothing')
+    // The property was still looked at after calls that did something.
+    expect(word('passed', 18, of([half, shut]))).toBe('Not broken in 18 calls')
+    expect(word('failed', 9, of([shut]))).toBe('Broken')
+    expect(word('error', 9, of([shut]))).toBe('Not judged')
+    expect(untriedText(of([shut])!, 'property', 'medusa')).toBe('Each of the 9 calls reverted, so nothing was tested.')
+    expect(untriedText(of([half, shut])!, 'property', 'medusa')).toBe('No call of put(uint256) succeeded, so what it does was not tested.')
+    // An assert is about one function, and may come before what reverts.
+    const judged = (name: string) => verdict({ ...t('passed'), name }, 18, 'assertion', of([half, shut])).word
+    expect([judged('put(uint256)'), judged('take()')]).toEqual(['No call succeeded', 'Not broken in 18 calls'])
+    expect(untriedText(of([shut])!, 'assertion', 'medusa')).toBe('No call of put(uint256) succeeded, so asserts after the point where it reverts were never reached.')
+  })
+  it('claims less where only the lines that ran can tell', () => {
+    const changing = parseAbi(['function put(uint256 x)', 'function take()', 'function look() view', 'function property_small() view returns (bool)'])
+    const of = (ends: string[], more: Abi = []) => untried(contract('Prop', { abi: [...changing, ...more] }), { functions: null, calls: 9 }, ends)
+    expect(of([])).toBeUndefined()
+    expect(of(['put(uint256)'])).toEqual({ nothing: false, sure: false, calls: 9, never: [{ name: 'put(uint256)' }] })
+    expect(word('passed', 9, of(['put(uint256)']))).toBe('Not broken in 9 calls')
+    expect(word('passed', 9, of(['put(uint256)', 'take()']))).toBe('Probably tested nothing')
+    // It can be sent money, which nobody counts here.
+    expect(of(['put(uint256)', 'take()'], [{ type: 'receive', stateMutability: 'payable' }])!.nothing).toBe(false)
+    expect(verdict({ ...t('passed'), name: 'take()' }, 9, 'assertion', of(['take()'])).word).toBe('Probably no call succeeded')
+    expect(untriedText(of(['put(uint256)', 'take()'])!, 'property', 'echidna')).toBe('By Echidna’s coverage, no call got to the last statement of put(uint256) and take(), so what they do was probably not tested.')
+    expect(untriedText(of(['take()'])!, 'assertion', 'echidna')).toBe('By Echidna’s coverage, no call got to the last statement of take(), so asserts after the point where it reverts were probably never reached.')
+  })
+  it('sees in Echidna’s coverage which functions no call got to the end of', () => {
+    // Recorded from Echidna 2.4.0 on this file.
+    const text = `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+contract Locked {
+    uint256 public total;
+    bool open;
+    function deposit(uint256 amount) external {
+        require(open, "paused");
+        total += amount;
+    }
+    function withdraw(uint256 amount) external { require(open, "paused"); total -= amount; }
+    function property_totalIsZero() public view returns (bool) { return total == 0; }
+}
+contract Half {
+    uint256 public total;
+    bool open;
+    function deposit(uint8 amount) external { total += amount; }
+    function withdraw(uint256 amount) external {
+        require(open, "paused");
+        total -= amount;
+    }
+    function empty() external {}
+    function property_small() public view returns (bool) { return total < 2 ** 200; }
+}
+`
+    const lcov = (lines: number[]) => `TN:\nSF:src/Other.sol\nDA:19,7\nend_of_record\nTN:\nSF:src/L.sol\n${[3, 4, 6, 7, 8, 10, 11, 13, 14, 16, 17, 18, 19, 21, 22].map((n, i) => `DA:${n},${lines[i]}\n`).join('')}end_of_record\n`
+    const half = lcov([0, 0, 0, 0, 0, 0, 0, 65, 27, 43, 18, 33, 0, 8, 0]), locked = lcov([60, 26, 18, 33, 0, 51, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    const c = (name: string, more: string[] = []) => contract(name, { source: 'src/L.sol', abi: parseAbi(['function deposit(uint256 amount)', 'function withdraw(uint256 amount)', 'function empty()', 'function total() view returns (uint256)', 'function property_small() view returns (bool)', ...more] as string[]) as Abi })
+    expect(unfinished(c('Half'), 'property', text, half)).toEqual(['withdraw(uint256)'])
+    // On one line with what ran: nothing can be said about withdraw.
+    expect(unfinished(c('Locked'), 'property', text, locked)).toEqual(['deposit(uint256)'])
+    // Nor of two functions with that name, without the lines, or about a file that has changed.
+    expect(unfinished(c('Half', ['function withdraw(address to)']), 'property', text.replace('    function empty', '    function withdraw(address) external {}\n    function empty'), half)).toEqual([])
+    expect(unfinished(c('Half'), 'property', text, null)).toEqual([])
+    expect(unfinished(c('Half'), 'property', '', half)).toEqual([])
+    // What it inherits is found where it is written, and the nearest counts.
+    const derived = `${text}contract Top is Locked, Half {\n    function deposit(uint256) external {\n        a();\n    }\n}\n`
+    expect(unfinished(c('Top'), 'property', derived, half)).toEqual(['withdraw(uint256)'])
+    expect(unfinished(c('Half'), 'property', text.replace('contract Half', 'contract Half is Half'), half)).toEqual(['withdraw(uint256)'])
+    // A view can fail an assert, and change nothing.
+    const look = `contract Half {\n    function total() public view returns (uint256) {\n        require(open);\n        return n;\n    }\n}\n`
+    const one = 'SF:src/L.sol\nDA:2,1\nDA:3,1\nDA:4,0\nend_of_record'
+    expect([unfinished(c('Half'), 'property', look, one), unfinished(c('Half'), 'assertion', look, one)]).toEqual([[], ['total()']])
   })
   it('says what was sent and how long passed', () => {
     expect(valueText('7')).toBe('7 wei')
@@ -146,7 +225,8 @@ describe('words for results', () => {
     const f = finding({ tool: 'echidna', mode: 'property', contract: contract('Prop'), testDir: 'test' }, failed)
     expect(f).toMatchObject({ title: 'Prop.property_small() is broken', file: 'src/Prop.sol', origin: 'echidna: Prop.property_small()' })
     expect(f.description).toContain('1. add(999) from 0x0000000000000000000000000000000000010000, after 3 s')
-    const report = fuzzReport({ tool: 'echidna', contract: 'Prop', source: 'src/Prop.sol', mode: 'property', seconds: 1, workers: 1, sequence: 1, corpus: false }, '2.4.0', 0, { stopped: false, calls: 2, seconds: 1, coverage: null, corpus: null, lcov: null, tests: [t('passed')] })
+    const report = fuzzReport({ tool: 'echidna', contract: 'Prop', source: 'src/Prop.sol', mode: 'property', seconds: 1, workers: 1, sequence: 1, corpus: false }, '2.4.0', 0, { stopped: false, calls: 2, seconds: 1, coverage: null, corpus: null, lcov: null, functions: null, tests: [t('passed')] }, { nothing: false, sure: false, calls: 2, never: [{ name: 'take()' }] })
     expect(report.tests[0].verdict).toBe('Not broken in 2 calls')
+    expect([report.functions, report.neverSucceeded, report.probablyNeverSucceeded]).toEqual([null, [], ['take()']])
   })
 })

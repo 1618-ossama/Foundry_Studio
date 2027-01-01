@@ -4,13 +4,13 @@ import { call } from '../backend'
 import { CallTree } from '../components/CallTree'
 import { LabelScope, type Labels } from '../components/labels'
 import { BarChart, Meter } from '../components/charts'
-import { Badge, Button, ErrorBox, Hash, KV, Section, Stat, Stats, Tabs } from '../components/ui'
+import { Badge, Button, ErrorBox, Hash, KV, Note, Section, Stat, Stats, Tabs } from '../components/ui'
 import { decodeCall } from '../lib/abi'
 import { int } from '../lib/format'
 import { debug, labelFor, openFile, shared, toast, useStore, type Label } from '../store'
 import { regressionProof } from './audit-model'
 import { Target } from './tests-sequence'
-import { CONSOLE, VM, findTraces, labeledAddresses, regressionTest, toFrame, type Phase, type Test, type Traces } from './tests-model'
+import { CONSOLE, VM, findTraces, labeledAddresses, regressionTest, testedNothing, toFrame, untested, untestedText, type Phase, type Test, type Traces } from './tests-model'
 import { run, useTests } from './tests-state'
 import { exactly, matchFor } from './tests-model'
 
@@ -18,8 +18,21 @@ export const STATUS = {
   Success: { tone: 'good', word: 'Passed', icon: 'check' },
   Failure: { tone: 'critical', word: 'Failed', icon: 'cross' },
   Skipped: { tone: 'warning', word: 'Skipped', icon: 'warning' },
+  /** It passed, which says nothing: no call of the campaign succeeded. */
+  Nothing: { tone: 'serious', word: 'Tested nothing', icon: 'warning' },
 } as const
-export const StatusBadge = ({ status }: { status: Test['status'] }) => <Badge tone={STATUS[status].tone}>{STATUS[status].word}</Badge>
+export const shownAs = (t: Parameters<typeof testedNothing>[0]): keyof typeof STATUS => (testedNothing(t) ? 'Nothing' : t.status)
+export const StatusBadge = ({ as }: { as: keyof typeof STATUS }) => <Badge tone={STATUS[as].tone}>{STATUS[as].word}</Badge>
+/** What a campaign that passed has not tested, and what usually helps. */
+export function UntestedNote({ test }: { test: Test }) {
+  const u = untested(test)
+  if (!u) return null
+  return (
+    <Note tone="warning">
+      <b>{untestedText(u)}</b> {u.calls > 0 && <>Often <span className="mono">setUp</span> has to bring about a state first, or the inputs have to be narrowed: call the contract through a handler that uses <span className="mono">bound</span> and <span className="mono">vm.prank</span>, and name the handler with <span className="mono">targetContract</span>.</>}
+    </Note>
+  )
+}
 export const msText = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms`)
 const shortName = (s: string) => s.split(':').pop()!
 
@@ -57,7 +70,7 @@ export function Detail({ test: t, result, opts }: { test: Test; result: Record<s
     <div className="pad">
       <div className="stack">
         <div className="row">
-          <StatusBadge status={t.status} />
+          <StatusBadge as={shownAs(t)} />
           <h2 className="tests-title">{t.name}</h2>
         </div>
         <div className="muted tests-wrap">{t.contract} · {t.path} · {t.kind} · {msText(t.ms)}{t.gas !== undefined && ` · ${int(t.gas)} gas`}</div>
@@ -70,6 +83,7 @@ export function Detail({ test: t, result, opts }: { test: Test; result: Record<s
       </div>
       {t.status === 'Failure' && t.reason && <ErrorBox error={t.reason} />}
       {t.status === 'Skipped' && t.reason && <div className="note">{t.reason}</div>}
+      <UntestedNote test={t} />
       {t.predicates && <Predicates test={t} />}
       {cx && <CounterexampleView test={t} seed={usedSeed} />}
       {t.status === 'Failure' && !cx && t.kind === 'invariant' && <p className="muted">Forge reported no call sequence: the invariant already fails right after setUp, or the failure was not minimised.</p>}
@@ -93,12 +107,14 @@ export function Detail({ test: t, result, opts }: { test: Test; result: Record<s
 
 function Predicates({ test: t }: { test: Test }) {
   const held = t.predicates!.filter((p) => p.status === 'Success').length
+  // They held, as nothing ever changed.
+  const as = testedNothing(t) ? STATUS.Nothing : { tone: 'good', word: 'Held' } as const
   return (
     <Section title={`Invariants checked in this campaign: ${held} held, ${t.predicates!.length - held} broken`}>
       <ul className="tests-predicates">
         {t.predicates!.map((p) => (
           <li key={p.name}>
-            <Badge tone={p.status === 'Success' ? 'good' : 'critical'}>{p.status === 'Success' ? 'Held' : 'Broken'}</Badge>
+            <Badge tone={p.status === 'Success' ? as.tone : 'critical'}>{p.status === 'Success' ? as.word : 'Broken'}</Badge>
             <span className="mono">{p.name}</span>
             {p.reason && <span className="muted tests-wrap">{p.reason}</span>}
           </li>

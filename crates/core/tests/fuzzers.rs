@@ -194,6 +194,11 @@ fn medusa_arguments_are_solidity() {
         for s in t["sequence"].as_array().unwrap() {
             let function = s["function"].as_str().unwrap().split('(').next().unwrap();
             let mut args: Vec<String> = s["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().into()).collect();
+            // Solidity cannot write an enum's value that it does not have. The call reverted, and Medusa had no time left to
+            // drop it.
+            if function == "color" && args[0].parse::<u8>().unwrap() > 2 {
+                continue;
+            }
             // The arguments are plain values: the test has to name the types of the project's own.
             match function {
                 "who" => args[1] = format!("IThing({})", args[1]),
@@ -240,6 +245,9 @@ fn medusa_keeps_a_corpus_and_reports_only_what_still_fails() {
     let r = run();
     assert_eq!(test(&r, "property_low()")["status"], "passed", "{r:#}");
     assert!(count("call_sequences") >= sequences && count("test_results") == failures, "kept");
+    assert_eq!(r["functions"][0]["name"], "up()", "{r:#}");
+    let left = ["revert_report.json", "revert_report.html"].map(|f| corpus.join("coverage").join(f).exists());
+    assert_eq!(left, [false; 2], "what is in the answer is not kept with the corpus");
 
     // A link in it could lead a write anywhere.
     let victim = w.dir.path().join("victim");
@@ -254,6 +262,46 @@ fn medusa_keeps_a_corpus_and_reports_only_what_still_fails() {
     assert!(linked().contains("link"));
     assert_eq!(std::fs::read_dir(w.dir.path().join("elsewhere")).unwrap().count(), 0, "nothing is made behind the link");
     assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+}
+
+#[test]
+fn medusa_says_how_the_calls_ended() {
+    let code = r#"
+contract Shut {
+    error Closed(uint256 until);
+    bool open; uint256 public n;
+    function put(uint256 x) public { if (!open) revert Closed(7); n = x; }
+    function put(uint256 x, bool) public { if (x % 2 == 1) n = 0; }
+    function take() public { require(n > 0); n--; }
+    function property_small() public view returns (bool) { return n < 5; }
+    function optimize_n() public view returns (int256) { return int256(n); }
+    function property_of(uint256 x) public view returns (bool) { return x != n; }
+    function check() public view { assert(n < 5); }
+}"#;
+    let Some(w) = world("medusa", &[("src/A.sol", code)]) else { return };
+    let ended = |mode: &str| {
+        let r = w.run(json!({ "contract": "Shut", "mode": mode, "seconds": 3 })).unwrap();
+        let tests: Vec<&str> = r["tests"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        match mode {
+            "property" => assert_eq!(tests, ["property_small()"]),
+            // What judges is not itself looked at for failed assertions.
+            _ => assert_eq!(tests, ["check()", "n()", "property_of(uint256)", "put(uint256)", "put(uint256,bool)", "take()"]),
+        }
+        assert!(r["tests"].as_array().unwrap().iter().all(|t| t["status"] == "passed"), "{r:#}");
+        let of = |name: &str| {
+            let f = r["functions"].as_array().unwrap().iter().find(|f| f["name"] == name);
+            f.map(|f| (f["calls"].as_u64().unwrap(), f["reverts"].as_u64().unwrap(), f["reason"].clone()))
+        };
+        let (calls, reverts, reason) = of("put(uint256)").unwrap();
+        assert!(calls > 0 && calls == reverts && reason == "Closed", "{r:#}");
+        let (calls, reverts, reason) = of("take()").unwrap();
+        assert!(calls > 0 && calls == reverts && reason.is_null(), "{r:#}");
+        let (calls, reverts, _) = of("put(uint256,bool)").unwrap();
+        assert!(calls > 0 && reverts == 0, "{r:#}");
+        of("check()").map(|(calls, reverts, _)| calls > 0 && reverts == 0)
+    };
+    // Views are only called where they can fail an assertion.
+    assert_eq!((ended("property"), ended("assertion")), (None, Some(true)));
 }
 
 /// Each call is slow, so shortening a long failing sequence takes minutes.

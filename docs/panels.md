@@ -9,6 +9,7 @@ Every panel is one default-exported React component in `ui/src/panels/<Name>.tsx
 | `ui/src/store.ts` | Global state (`useStore`, `get`, `set`), navigation (`openPanel`, `openTx`, `debug`, `openFile`), `build`, `useBuild` (how the last build ended), `toast`, `guard`, `LAB`, `labContract`, `shared.known/find` |
 | `ui/src/lib/chain.ts` | `rpc`, `ensureNode`, `deploy`, `write`, `read`, `send`, `sandbox`, `snapshot`, `traceTx`, `traceCall`, `placeOf`, `callTree`, `stateDiff`, `identify`, `behind` (what a proxy points to), `runTool` (Cast and Forge) |
 | `ui/src/lib/{names,proxy,unmined}.ts` | Names that two addresses share, whose layout names a slot, and which RPC methods change the chain without a block |
+| `ui/src/lib/solidity.ts` | `outline`: the contracts and functions of a file, also of one that does not compile. `places`: finds code again after an edit |
 | `ui/src/plugins/registry.ts` | `candidates` and `decodeCallAt`: which ABI decodes, in which order, and whether the contract is known or guessed |
 | `ui/src/panels/report.ts` | `saveReport`: results as a new file in `reports/` |
 | `ui/src/lib/{evm,abi,storage,format,opcodes}.ts` | Assembler, disassembler, source maps, trace analysis, ABI parsing and decoding, slot maths, formatting |

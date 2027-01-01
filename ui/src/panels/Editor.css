@@ -20,4 +20,5 @@
 .edt-mark:hover { color: var(--text) !important; }
 .edt-mark.edt-passed { color: var(--good-text) !important; }
 .edt-mark.edt-failed { color: var(--critical-text) !important; }
+.edt-mark.edt-nothing { color: var(--serious) !important; }
 .edt-mark.edt-off { opacity: .4; cursor: default; }

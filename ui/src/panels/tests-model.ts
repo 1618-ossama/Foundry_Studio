@@ -1,6 +1,7 @@
 // Pure parsing of `forge test --json -vvvv` output.
 import { VM } from '../lib/evm'
 import { getAddress, toHex, type Hex } from 'viem'
+import { int } from '../lib/format'
 import type { CallFrame } from '../types'
 
 export type Status = 'Success' | 'Failure' | 'Skipped'
@@ -132,12 +133,36 @@ export function parseResult(result: Record<string, any>): Suite[] {
 }
 
 export const allTests = (suites: Suite[]) => suites.flatMap((s) => s.tests)
+/** What a campaign that passed has not tested. Forge counts a call that reverts like any other, and calls that a pass. */
+export interface Untested {
+  /** No call succeeded, so the pass says nothing. */
+  nothing: boolean
+  calls: number
+  /** Functions of which no call succeeded, as `Contract.function`. */
+  never: string[]
+}
+export function untested(t: Pick<Test, 'kind' | 'status' | 'calls' | 'reverts' | 'metrics'>): Untested | undefined {
+  if (t.status !== 'Success' || t.kind !== 'invariant') return
+  const calls = t.calls ?? 0, each = Object.entries(t.metrics ?? {})
+  // What `vm.assume` turned away is among the calls of a function, but not among those of the campaign.
+  const never = each.filter(([, m]) => m.calls <= m.reverts + m.discards).map(([name]) => name.split(':').pop()!).sort()
+  const nothing = each.length ? never.length === each.length : calls <= (t.reverts ?? 0)
+  return nothing || never.length ? { nothing, calls, never } : undefined
+}
+export const testedNothing = (t: Parameters<typeof untested>[0]) => !!untested(t)?.nothing
+/** `a`, `a and b`, `a, b and c`. */
+export const listed = (names: string[]) => (names.length < 2 ? names.join() : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`)
+export function untestedText({ nothing, calls, never }: Untested): string {
+  if (!nothing) return `No call of ${listed(never)} succeeded, so what ${never.length === 1 ? 'it does' : 'they do'} was not tested.`
+  return calls ? `${calls === 1 ? 'The only call' : `Each of the ${int(calls)} calls`} reverted, so nothing was tested.` : 'No call was made, so nothing was tested.'
+}
+
 /** Which test to show after a run: the one on screen, unless that is fine and another has begun to fail. */
 export function toShow(tests: Test[], shown: string | null, before: Test[] = []) {
   const failures = tests.filter((t) => t.status === 'Failure')
   const known = new Set(before.filter((t) => t.status === 'Failure').map((t) => t.id))
   const kept = tests.find((t) => t.id === shown), broken = failures.find((t) => !known.has(t.id))
-  return kept && (kept.status === 'Failure' || !broken) ? kept : broken ?? failures[0] ?? tests[0]
+  return kept && (kept.status === 'Failure' || !broken) ? kept : broken ?? failures[0] ?? tests.find(testedNothing) ?? tests[0]
 }
 export function counts(tests: Test[]) {
   const n = { Success: 0, Failure: 0, Skipped: 0 }

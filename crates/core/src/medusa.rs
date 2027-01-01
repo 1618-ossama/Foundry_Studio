@@ -4,8 +4,8 @@
 //! `<corpus>/test_results`. A printed sequence is matched to its file, and the arguments are decoded from the
 //! call data, since both the printout and the JSON values lose bytes that are no text.
 
-use crate::fuzzers::{signature, Built, Fuzzed, Mode, Progress, Reporter, Run, Status, Step, Tested, PREFIXES};
-use crate::process::{Gently, Output};
+use crate::fuzzers::{signature, Built, Ended, Fuzzed, Mode, Progress, Reporter, Run, Status, Step, Tested, PREFIXES};
+use crate::process::{cut, Gently, Output};
 use crate::{Result, Studio, StudioError};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -15,6 +15,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const SENDERS: [&str; 3] = ["0x10000", "0x20000", "0x30000"];
+const OPTIMIZE: [&str; 1] = ["optimize_"];
 /// What Medusa may take to start, and to notice by itself that its time is up.
 const STARTUP: Duration = Duration::from_secs(60);
 const LATE: Duration = Duration::from_secs(3);
@@ -36,9 +37,12 @@ impl Studio {
         let corpus = if run.corpus { self.corpus_dir("medusa", &run.contract)? } else { built.dir.0.join("corpus") };
         let results = corpus.join("test_results");
         let older: HashSet<PathBuf> = listed(&results).collect();
-        let lcov = corpus.join("coverage/lcov.info");
+        let [lcov, reverts, page] =
+            ["lcov.info", "revert_report.json", "revert_report.html"].map(|f| corpus.join("coverage").join(f));
         // Ours from the last run, and not to be taken for this one's.
-        let _ = std::fs::remove_file(&lcov);
+        for old in [&lcov, &reverts] {
+            let _ = std::fs::remove_file(old);
+        }
         std::fs::write(built.dir.0.join("medusa.json"), config(run, built, &corpus).to_string())?;
 
         let path = self.fuzzer_path()?;
@@ -82,6 +86,11 @@ impl Studio {
         let tests = judge(&o, stopped, sound, &run.contract, &expected, &records, &abi)?;
         let progress = seen.into_inner().unwrap().0;
         let root = format!("SF:{}/", built.root.display());
+        let functions = std::fs::read(&reverts).ok().and_then(|r| ended(&r, &run.contract, &abi));
+        // The corpus is for sequences. What is in these is in the answer.
+        for read in [reverts, page] {
+            let _ = std::fs::remove_file(read);
+        }
         Ok(Fuzzed {
             stopped,
             calls: progress.calls,
@@ -89,6 +98,7 @@ impl Studio {
             coverage: progress.coverage,
             corpus: progress.corpus,
             tests,
+            functions,
             lcov: std::fs::read_to_string(lcov).ok().map(|t| t.replace(&root, "SF:")),
         })
     }
@@ -129,7 +139,7 @@ fn config(run: &Run, built: &Built, corpus: &Path) -> Value {
             "coverageEnabled": true,
             "coverageFormats": ["lcov"],
             "coverageExclusions": [],
-            "revertReporterEnabled": false,
+            "revertReporterEnabled": true,
             "targetContracts": [run.contract],
             "predeployedContracts": {},
             "targetContractsBalances": [],
@@ -149,7 +159,7 @@ fn config(run: &Run, built: &Built, corpus: &Path) -> Value {
                 "verbosity": 0,
                 "assertionTesting": { "enabled": assertion, "panicCodeConfig": panics },
                 "propertyTesting": { "enabled": !assertion, "testPrefixes": PREFIXES },
-                "optimizationTesting": { "enabled": false, "testPrefixes": ["optimize_"] },
+                "optimizationTesting": { "enabled": false, "testPrefixes": OPTIMIZE },
                 "targetFunctionSignatures": [],
                 "excludeFunctionSignatures": [],
             },
@@ -171,15 +181,43 @@ fn config(run: &Run, built: &Built, corpus: &Path) -> Value {
     })
 }
 
+/// Medusa's report of reverts. Nothing if it has a form this app does not know: then nobody can say what was tested.
+fn ended(report: &[u8], contract: &str, abi: &[Value]) -> Option<Vec<Ended>> {
+    let report: Value = serde_json::from_slice(report).ok()?;
+    // It names functions as Go does: of several with one name, the second is `f0`, the third `f1`.
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    for f in abi.iter().filter(|f| f["type"] == "function") {
+        let name = f["name"].as_str()?;
+        let free = std::iter::once(name.to_string()).chain((0..).map(|n| format!("{name}{n}"))).find(|n| !names.contains_key(n));
+        names.insert(free?, signature(f));
+    }
+    let functions = report["contractRevertMetrics"][contract]["functionRevertMetrics"].as_object()?;
+    let one = |(name, f): (&String, &Value)| {
+        let reasons = f["revertReasonMetrics"].as_object().into_iter().flat_map(|r| r.values());
+        let most = reasons.max_by_key(|r| r["count"].as_u64()).and_then(|r| r["reason"].as_str());
+        Some(Ended {
+            name: names.get(name).unwrap_or(name).clone(),
+            calls: f["totalCalls"].as_u64()?,
+            reverts: f["totalReverts"].as_u64()?,
+            reason: most.filter(|r| *r != "unknown" && !r.is_empty()).map(|r| cut(r, 200)),
+        })
+    };
+    functions.iter().map(one).collect()
+}
+
 /// The tests Medusa has to say something about.
 fn expected(abi: &[Value], mode: Mode) -> Vec<String> {
-    let property = |f: &&Value| {
-        PREFIXES.iter().any(|p| f["name"].as_str().is_some_and(|n| n.starts_with(p)))
+    let judges = |f: &Value, prefixes: &[&str], gives: &str| {
+        prefixes.iter().any(|p| f["name"].as_str().is_some_and(|n| n.starts_with(p)))
             && f["inputs"].as_array().is_some_and(Vec::is_empty)
-            && f["outputs"].as_array().is_some_and(|o| o.len() == 1 && o[0]["type"] == "bool")
+            && f["outputs"].as_array().is_some_and(|o| o.len() == 1 && o[0]["type"] == gives)
     };
-    let functions = abi.iter().filter(|f| f["type"] == "function");
-    functions.filter(|f| mode == Mode::Assertion || property(f)).map(signature).collect()
+    let wanted = |f: &&Value| match mode {
+        Mode::Property => judges(f, &PREFIXES, "bool"),
+        // These it neither calls nor judges then.
+        Mode::Assertion => !judges(f, &PREFIXES, "bool") && !judges(f, &OPTIMIZE, "int256"),
+    };
+    abi.iter().filter(|f| f["type"] == "function").filter(wanted).map(signature).collect()
 }
 
 /// `[FAILED] Property Test: C.property_a()` as `("FAILED", "C.property_a()")`.
@@ -736,6 +774,36 @@ mod tests {
         assert_eq!(late(1)[0].args, ["48069069135995927386126184478707658970207236714344230999"]);
         let gave_up = "error Failed to initialize the test chain\n‣ deploying R returned a failed status: execution reverted\n";
         assert!(judged(gave_up, false, 6).err().unwrap().to_string().contains("constructor of `R` reverts"));
+    }
+
+    #[test]
+    fn how_calls_ended() {
+        let f = |name: &str, types: &[&str]| {
+            let inputs: Vec<Value> = types.iter().map(|t| json!({ "type": t })).collect();
+            json!({ "type": "function", "name": name, "inputs": inputs })
+        };
+        // The order solc gives two functions of one name, and by which Medusa numbers them.
+        let abi = [f("bare", &["uint256"]), f("pay", &[]), f("twice", &["uint256", "uint256"]), f("twice", &["uint256"])];
+        let report = include_bytes!("../tests/fixtures/medusa-reverts.json");
+        let all = ended(report, "Kinds", &abi).unwrap();
+        let of = |name: &str| {
+            let e = all.iter().find(|e| e.name == name).unwrap_or_else(|| panic!("{name}: {all:?}"));
+            (e.calls, e.reverts, e.reason.as_deref())
+        };
+        assert_eq!(all.len(), 8);
+        // It gave no reason. Medusa says "unknown".
+        assert_eq!(of("bare(uint256)"), (9308, 9308, None));
+        assert_eq!(of("pay()"), (12740, 11350, Some("no")));
+        assert_eq!(of("twice(uint256,uint256)"), (17678, 0, None));
+        assert_eq!(of("twice(uint256)"), (16885, 16885, Some("first")));
+        // Not in the interface given here, and still said.
+        assert_eq!(of("custom"), (14497, 14497, Some("Locked")));
+        assert_eq!(of("overflows").2, Some("panic: arithmetic underflow/overflow"));
+
+        for unknown in ["", "[]", "{}", r#"{"contractRevertMetrics":{"Kinds":{"functionRevertMetrics":{"bare":{"calls":1}}}}}"#] {
+            assert_eq!(ended(unknown.as_bytes(), "Kinds", &abi), None, "{unknown}");
+        }
+        assert_eq!(ended(report, "Other", &abi), None);
     }
 
     #[test]

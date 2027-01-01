@@ -63,7 +63,7 @@ Keep the released build image if you must be sure of reproducing a release byte 
 
 ## aarch64
 
-`scripts/build-appimage.sh --arch aarch64` on an aarch64 machine, or on x86-64 with QEMU user emulation registered. **No aarch64 build has been run yet**: the hashes are pinned from the publishers' listings, but nothing has executed them. The workflow builds it on `ubuntu-24.04-arm` and does not fail the release if that job fails; the draft then says which file is missing. The workflow's test runs in a virtual display only, so test the file on real hardware before you publish it.
+`scripts/build-appimage.sh --arch aarch64` on an aarch64 machine, or on x86-64 with QEMU user emulation registered. The release workflow has built and tested it since 0.1.0; nobody has tried it on a real ARM computer. The workflow builds it on `ubuntu-24.04-arm` and does not fail the release if that job fails; the draft then says which file is missing. The workflow's test runs in a virtual display only, so test the file on real hardware before you publish it.
 
 ## Licences
 

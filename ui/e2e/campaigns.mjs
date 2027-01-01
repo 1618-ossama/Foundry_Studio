@@ -156,7 +156,10 @@ async function campaigns({ page, project, inPage, open, shot }) {
 
   await open('tests')
   await p.getByRole('button', { name: 'Minimise corpus' }).click()
-  await p.getByRole('button', { name: 'Delete corpus' }).and(p.locator(':enabled')).waitFor({ timeout: 30_000 })
+  const deleting = p.getByRole('button', { name: 'Delete corpus' })
+  await until(() => deleting.isDisabled(), 'nothing to be deleted meanwhile')
+  await page.getByText(/^Kept \d+ of \d+ entries$/).waitFor({ timeout: 30_000 })
+  await deleting.and(p.locator(':enabled')).waitFor()
   await p.getByRole('button', { name: 'Delete corpus' }).click()
   await page.getByRole('button', { name: 'Delete', exact: true }).click()
   await p.getByText('Nothing kept yet').waitFor()
@@ -173,6 +176,17 @@ async function campaigns({ page, project, inPage, open, shot }) {
   await p.locator('.cmp-entry').first().waitFor({ timeout: 30_000 })
   assert.match(await p.locator('.cmp-entry').first().innerText(), /testFuzz_Small\(\d+\)/)
   step('a fuzz campaign and its corpus')
+
+  // Every call reverts, so it passes whatever the contract does.
+  writeFileSync(`${root}/test/Shut.t.sol`, 'pragma solidity ^0.8.20;\nimport {Test} from "forge-std/Test.sol";\ncontract Shut { bool open; uint256 public n; function put(uint256 x) external { require(open, "closed"); n = x; } }\ncontract ShutTest is Test { Shut s; function setUp() public { s = new Shut(); targetContract(address(s)); } function invariant_Zero() public view { assertEq(s.n(), 0); } }\n')
+  await inPage(() => window.studio.build())
+  await p.getByLabel('Campaign test').selectOption({ label: 'ShutTest.invariant_Zero (invariant)' })
+  await p.getByRole('button', { name: 'Run campaign' }).click()
+  await p.getByText('Campaign finished.').waitFor({ timeout: 40_000 })
+  await p.getByText('Tested nothing', { exact: true }).waitFor()
+  await p.getByText(/^Each of the [\d,]+ calls reverted, so nothing was tested\.$/).waitFor()
+  await shot('campaign-nothing')
+  step('a campaign whose calls all reverted has tested nothing')
 }
 
 async function symbolic({ page, rpc, project, inPage, open, shot }) {

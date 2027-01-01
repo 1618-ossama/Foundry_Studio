@@ -171,11 +171,16 @@ struct Group {
 /// Echidna knows one prefix at a time, so each that the contract uses gets a run of its own.
 fn groups(run: &Run, contract: &Contract) -> Result<Vec<Group>> {
     if run.mode == Mode::Assertion {
-        if contract.functions.is_empty() {
+        let property = |f: &&(String, bool)| f.1 && PREFIXES.iter().any(|p| f.0.starts_with(p));
+        let (excluded, tests): (Vec<_>, Vec<_>) = contract.functions.iter().partition(property);
+        if tests.is_empty() {
             return refuse(format!("{} has no function to call", run.contract));
         }
-        let tests = contract.functions.iter().map(|f| f.0.clone()).collect();
-        return Ok(vec![Group { prefix: PREFIXES[0].into(), tests, excluded: vec![] }]);
+        // Whatever has the prefix is left out, also what is no property. So it is one that nothing has.
+        let prefix = "no_function_starts_like_this_".into();
+        let tests = tests.iter().map(|f| f.0.clone()).collect();
+        let excluded = excluded.iter().map(|f| format!("{}.{}", run.contract, f.0)).collect();
+        return Ok(vec![Group { prefix, tests, excluded }]);
     }
     let with = |prefix: &str| {
         let named = contract.functions.iter().filter(|f| f.1 && f.0.starts_with(prefix));

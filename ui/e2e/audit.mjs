@@ -90,7 +90,7 @@ async function whole({ page, open, project, inPage, shot }) {
   assert.match(readFileSync(join(root, 'test/audit/F02.t.sol'), 'utf8'), /contract F02Proof is Test/)
   await open('audit')
   await a.getByRole('button', { name: 'Run proof' }).click()
-  await a.getByText('Did not run').waitFor({ timeout: 60_000 })
+  await a.getByText('No result', { exact: true }).waitFor({ timeout: 60_000 })
   await a.getByText('remove vm.skip').waitFor()
   step('a new proof compiles, and says that it is still empty')
 
@@ -219,6 +219,93 @@ async function shared({ page, open, project, rpc, inPage, shot }) {
   step('a finding from a failing test')
 }
 
+/** A decision is about code. It stays with that code, and is asked for again when it has changed. */
+async function follows({ page, open, project, rpc, inPage, shot }) {
+  const root = await project('starter')
+  const file = join(root, 'audit/audit.json'), saved = () => JSON.parse(readFileSync(file, 'utf8')).issues
+  const cast = (name, to, first) => `    function ${name}(uint256 x) external {\n        ${first}\n        ${to} = uint128(x);\n    }\n`
+  const write = async (...functions) => {
+    await rpc('project.write', { path: 'src/Casts.sol', content: `// SPDX-License-Identifier: MIT\npragma solidity ^0.8.20;\n\ncontract Casts {\n    uint128 public a;\n    uint128 public b;\n\n${functions.join('\n')}}\n` })
+    await inPage(() => window.studio.refreshFiles())
+  }
+  const s = await open('security')
+  const casts = s.locator('.sec-find', { hasText: 'unsafe-typecast' })
+  const scan = async () => {
+    await s.getByRole('button', { name: /^Scan/ }).click()
+    await until(async () => (await s.getByRole('button', { name: 'Scan again' }).isEnabled()) && !(await s.getByText('Files have changed since this scan').count()), 'the scan', 60_000)
+  }
+  const shown = async () => (await casts.allInnerTexts()).map((t) => [/:(\d+)/.exec(t)[1], /F-\d+/.exec(t)?.[0], t.includes('before the code changed')])
+  const risks = () => s.getByRole('tab', { name: /^Risks/ }).click(), aside = () => s.getByRole('tab', { name: /^Not a flaw/ }).click()
+
+  // Lines 10 and 15. The first is checked.
+  await write(cast('safe', 'a', 'require(x < 2 ** 128);'), cast('risky', 'b', '// unchecked'))
+  await scan()
+  assert.deepEqual(await shown(), [['10', undefined, false], ['15', undefined, false]])
+  await casts.first().click()
+  await s.getByRole('button', { name: 'Not a flaw' }).click()
+  await until(async () => (await shown()).length === 1, 'one to be set aside')
+  // The other way round, the risky one is on the line where the harmless one was.
+  await write(cast('risky', 'b', '// unchecked'), cast('safe', 'a', 'require(x < 2 ** 128);'))
+  await scan()
+  assert.deepEqual(await shown(), [['10', undefined, false]], 'the risky one is still to be decided')
+  await aside()
+  assert.deepEqual(await shown(), [['15', 'F-01', false]], 'the decision went with its code')
+  step('a decision stays with its code, and does not pass to what comes to its line')
+
+  // Without the check it is harmless no longer.
+  await write(cast('risky', 'b', '// unchecked'), cast('safe', 'a', '// no check'))
+  await scan()
+  assert.deepEqual(await shown(), [['10', undefined, false], ['15', 'F-01', true]])
+  await casts.last().click()
+  await shot('security-changed')
+  await s.getByRole('button', { name: 'Still not a flaw' }).click()
+  await page.getByText('F-01 holds for the code as it is now').waitFor()
+  await until(async () => (await shown()).length === 1, 'it to be set aside again')
+  await becomes(() => [saved()[0].line, saved()[0].anchor.in, saved().length], [15, 'Casts.safe(uint256)', 1], 'the same decision in the file')
+  // The audit asks as well.
+  await write(cast('risky', 'b', '// unchecked'), cast('safe', 'a', 'x += 1;'))
+  await scan()
+  const a = await open('audit')
+  await a.getByRole('tab', { name: /^Findings/ }).click()
+  const left = a.getByRole('region', { name: 'Reported by scanners, not decided' }).locator('.aud-item')
+  await until(async () => (await left.allInnerTexts()).some((t) => /Casts\.sol:15[^]*F-01[^]*before the code changed/.test(t)), 'the question in the audit')
+  await left.filter({ hasText: 'F-01' }).click()
+  await shot('audit-changed')
+  await a.getByRole('button', { name: 'Still not a flaw' }).click()
+  await a.getByRole('region', { name: 'Not a flaw' }).locator('.aud-item', { hasText: 'F-01' }).waitFor()
+  step('when its code has changed, the question comes up again in Security and in the audit')
+
+  // Noted by hand, so that no scanner reports it again.
+  await a.getByRole('button', { name: 'Gather evidence' }).click()
+  await until(async () => !(await a.getByRole('status').count()), 'the evidence', 60_000)
+  await a.getByRole('button', { name: 'New finding' }).click()
+  await a.getByRole('heading', { name: 'F-02' }).waitFor()
+  await a.getByLabel('Title', { exact: true }).fill('By hand')
+  await a.getByRole('combobox', { name: 'File', exact: true }).selectOption('src/Casts.sol')
+  await until(() => saved()[1]?.file === 'src/Casts.sol', 'the file')
+  await a.getByLabel('Line', { exact: true }).fill('8')
+  await a.getByLabel('Line', { exact: true }).blur()
+  await a.getByLabel('Status').selectOption({ label: 'Not a flaw' })
+  await becomes(() => [saved()[1].line, saved()[1].anchor?.in, saved()[1].status], [8, 'Casts.risky(uint256)', 'rejected'], 'its place')
+  const changed = a.getByRole('region', { name: 'Set aside before the code changed' })
+  assert.equal(await changed.count(), 0)
+  // Two lines further down, and as it was: the place follows without a question.
+  await write('    /* more\n     */\n' + cast('risky', 'b', '// unchecked'), cast('safe', 'a', 'x += 1;'))
+  await until(async () => (await a.getByLabel('Line', { exact: true }).inputValue()) === '10', 'the line to follow')
+  assert.equal(await changed.count(), 0)
+  await write(cast('risky', 'b', 'x *= 2;'), cast('safe', 'a', 'x += 1;'))
+  await changed.locator('.aud-item', { hasText: 'By hand' }).waitFor()
+  await a.locator('.note', { hasText: 'Casts.risky(uint256) has changed since this was set aside' }).waitFor()
+  await a.getByRole('tab', { name: /^Report/ }).click()
+  await a.getByText('1 thing was set aside before the code changed.').waitFor()
+  await a.getByRole('tab', { name: /^Findings/ }).click()
+  await shot('audit-set-aside')
+  await a.getByRole('button', { name: 'It still holds', exact: true }).click()
+  await changed.waitFor({ state: 'detached' })
+  await a.getByRole('region', { name: 'Not a flaw' }).locator('.aud-item', { hasText: 'By hand' }).waitFor()
+  step('what was noted by hand follows its code, and asks again in the same way')
+}
+
 /** A proof started from a test's set-up, one made from a campaign's counterexample, and both in the report. */
 async function proofs({ open, project, inPage, shot }) {
   const root = await project('starter')
@@ -300,4 +387,4 @@ async function layouts({ page, rpc, inPage }) {
 }
 
 await Promise.all([withStudio(whole), withStudio(shared), withStudio(layouts)])
-await withStudio(proofs)
+await Promise.all([withStudio(proofs), withStudio(follows)])

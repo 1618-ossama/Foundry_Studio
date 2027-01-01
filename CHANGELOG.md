@@ -2,6 +2,15 @@
 
 What has changed for users. What comes next is in the [roadmap](docs/roadmap.md).
 
+## Not released yet
+
+- *Audit* keeps a decision with the code it was made about, and no longer with a line. Before, after an edit "not a flaw" could pass to another finding of the same kind in the file, and the audit could then say that nothing was left to decide. When the function around it has changed, the app asks again; *Still not a flaw* and *It still holds* confirm a decision for the code as it is now. **With 0.1.0 only the line was noted, so you are asked once about everything you have set aside or accepted.**
+- A test that passed says so if it tested nothing. Forge passes an invariant also if every one of its calls reverted. Such a test is now marked *Tested nothing* in *Tests*, *Seed sweep*, *Campaigns* and the editor, and counted on the dashboard and in saved results. If only some functions never succeeded, they are named.
+- *Medusa and Echidna* say so, too. Of Medusa's runs, the app shows the functions of which no call succeeded, and with what they reverted. Echidna does not report how calls ended, so there the app goes by the lines that ran, and says "probably".
+- *Medusa and Echidna* look for failed asserts also in a contract that has a property. Before, such a run ended with "a form this app does not know".
+- *Symbolic* says what to look for when every path reverts before an assertion.
+- *Delete corpus* waits for *Minimise corpus*. Before, the two could get in each other's way.
+
 ## 0.1.0 (2026-12-29)
 
 The first public release. What follows says what changed while the app had no users but its author, so "before" means versions that were never published.

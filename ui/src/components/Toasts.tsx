@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { VISIBLE, type MessageKind, type Toast } from '../lib/messages'
-import { allTests, counts, parseResult } from '../panels/tests-model'
+import { allTests, counts, parseResult, testedNothing } from '../panels/tests-model'
 import { dismissToast, openProblems, set, useStore, type Job } from '../store'
 import { Icon, type IconName } from './Icon'
 import { cx } from './ui'
@@ -71,8 +71,8 @@ export function Outcomes() {
     }
     const run = s.runs.at(-1)
     if (run && run.at !== before.runs.at(-1)?.at) {
-      const n = counts(allTests(parseResult(run.result)))
-      say(`Tests: ${n.Success} passed, ${n.Failure} failed${n.Skipped ? `, ${n.Skipped} skipped` : ''}`)
+      const tests = allTests(parseResult(run.result)), n = counts(tests), nothing = tests.filter(testedNothing).length
+      say(`Tests: ${n.Success} passed${nothing ? `, of which ${nothing} tested nothing` : ''}, ${n.Failure} failed${n.Skipped ? `, ${n.Skipped} skipped` : ''}`)
     }
     if (s.jobs !== before.jobs) {
       for (const j of s.jobs) {

@@ -3,9 +3,11 @@
 import { concatHex, encodeAbiParameters, formatEther, getAddress, padHex, toFunctionSelector, toFunctionSignature, toHex, type AbiFunction, type AbiParameter, type Hex } from 'viem'
 import type { Contract } from '../types'
 import type { Tone } from '../components/ui'
-import type { FuzzRun, FuzzStep, FuzzTest, FuzzTool, Fuzzed } from './fuzz-types'
+import { mustReach, outline, type Block } from '../lib/solidity'
+import type { FuzzEnded, FuzzRun, FuzzStep, FuzzTest, FuzzTool, Fuzzed } from './fuzz-types'
 import { proofPlace } from './audit-model'
 import { REPLAY_CONTRACT } from './tests-campaigns-model'
+import { listed, untestedText } from './tests-model'
 
 export const TOOL: Record<FuzzTool, string> = { medusa: 'Medusa', echidna: 'Echidna' }
 
@@ -23,16 +25,76 @@ export function targets(contracts: Contract[], mode: FuzzRun['mode']): Contract[
   const fits = deployable.filter((c) => (mode === 'property'
     ? properties(c).length > 0
     // A Forge test is no target: nothing would call its setUp.
-    : functions(c).length > 0 && !functions(c).some((f) => f.name === 'setUp' || f.name === 'IS_TEST')))
+    : functions(c).length > properties(c).length && !functions(c).some((f) => f.name === 'setUp' || f.name === 'IS_TEST')))
   const rank = (c: Contract) => (mode === 'property' ? 0 : properties(c).length ? 0 : c.test ? 2 : 1)
   return fits.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.source.localeCompare(b.source))
 }
 
-export function verdict(t: FuzzTest, calls: number): { word: string; tone: Tone } {
+export interface Untried {
+  /** Of no function that can change something. */
+  nothing: boolean
+  /** Counted by the tool, and not only read from the lines that ran. */
+  sure: boolean
+  calls: number
+  never: (Pick<FuzzEnded, 'name'> & Partial<FuzzEnded>)[]
+}
+/** The functions of which no call succeeded. `ends` are those that no call got to the end of, for a tool that does not say how calls ended. */
+export function untried(c: Contract, { functions: ended, calls }: Pick<Fuzzed, 'functions' | 'calls'>, ends: string[] = []): Untried | undefined {
+  if (!ended) {
+    const judges = properties(c), changing = functions(c).filter((f) => !/view|pure/.test(f.stateMutability)).map((f) => toFunctionSignature(f)).filter((f) => !judges.includes(f))
+    // Money that is sent changes something, too.
+    const nothing = changing.every((f) => ends.includes(f)) && !c.abi.some((i) => i.type === 'receive' || i.type === 'fallback')
+    return ends.length ? { nothing, sure: false, calls, never: ends.map((name) => ({ name })) } : undefined
+  }
+  const called = ended.filter((f) => f.calls), never = called.filter((f) => f.reverts >= f.calls)
+  return never.length ? { nothing: never.length === called.length, sure: true, calls: called.reduce((n, f) => n + f.calls, 0), never } : undefined
+}
+export function untriedText(u: Untried, mode: FuzzRun['mode'], tool: FuzzTool): string {
+  const names = u.never.map((f) => f.name), one = names.length === 1, what = one ? 'it does' : 'they do'
+  // An assert can come before what reverts, so some may have been checked.
+  const so = mode === 'assertion' ? `asserts after the point where ${one ? 'it reverts' : 'they revert'} were ${u.sure ? '' : 'probably '}never reached` : `what ${what} was ${u.sure ? '' : 'probably '}not tested`
+  if (!u.sure) return `By ${TOOL[tool]}’s coverage, no call got to the last statement of ${listed(names)}, so ${so}.`
+  return mode === 'assertion' ? `No call of ${listed(names)} succeeded, so ${so}.` : untestedText({ ...u, never: names })
+}
+
+/** From the most telling to the least. */
+export const TONES: Tone[] = ['critical', 'serious', 'warning', 'good']
+export function verdict(t: FuzzTest, calls: number, mode: FuzzRun['mode'], u?: Untried): { word: string; tone: Tone } {
   if (t.status === 'failed') return { word: 'Broken', tone: 'critical' }
   // Holding after nothing was tried says nothing.
   if (t.status === 'error' || !calls) return { word: 'Not judged', tone: 'warning' }
+  // A property is about all calls, an assert about those of its function.
+  const empty = mode === 'property' ? u?.nothing : u?.never.some((f) => f.name === t.name)
+  const words = mode === 'property' ? ['Tested nothing', 'Probably tested nothing'] : ['No call succeeded', 'Probably no call succeeded']
+  if (empty) return { word: words[u!.sure ? 0 : 1], tone: 'serious' }
   return { word: `Not broken in ${calls.toLocaleString('en-US')} call${calls === 1 ? '' : 's'}`, tone: 'good' }
+}
+
+/**
+ * The functions whose last statement no call got to, by the lines that ran: Echidna does not say how calls ended.
+ * Only those in the contract's own file, and that cannot end well elsewhere.
+ */
+export function unfinished(c: Contract, mode: FuzzRun['mode'], text: string, lcov: string | null): string[] {
+  const record = lcov?.split('end_of_record').find((r) => r.includes(`SF:${c.source}\n`)) ?? ''
+  const ran = new Map([...record.matchAll(/^DA:(\d+),(\d+)/gm)].map((m) => [Number(m[1]), Number(m[2])]))
+  const all = outline(text).filter((b) => b.kind === 'contract'), found: Block[] = []
+  /** The contract and what it inherits from, about in the order in which Solidity looks for a function. */
+  const add = (name: string) => {
+    const b = all.find((x) => x.name === name)
+    if (!b || found.includes(b)) return
+    found.push(b)
+    const parents = /\bis\b([^]*)/.exec(b.head)?.[1].replace(/\([^]*?\)/g, '').split(',') ?? []
+    for (const p of parents.reverse()) add(p.trim().split('.').pop()!)
+  }
+  add(c.name)
+  const judges = new Set(properties(c))
+  return functions(c).filter((f) => {
+    if (judges.has(toFunctionSignature(f)) || (mode === 'property' && /view|pure/.test(f.stateMutability))) return false
+    const named = found.map((b) => b.blocks.filter((x) => x.name.startsWith(`${f.name}(`))).find((l) => l.length)
+    // Which of several with one name is meant cannot be told from here.
+    const line = named?.length === 1 ? mustReach(text, named[0]) : undefined
+    return line !== undefined && ran.get(line) === 0
+  }).map((f) => toFunctionSignature(f))
 }
 
 // Both tools' own defaults, seen with Medusa 1.5.1 and Echidna 2.4.0.
@@ -239,10 +301,12 @@ export function finding(r: Repeat, t: FuzzTest) {
   }
 }
 
-export const fuzzReport = (request: FuzzRun, version: string | null, at: number, r: Fuzzed) => ({
+export const fuzzReport = (request: FuzzRun, version: string | null, at: number, r: Fuzzed, u?: Untried) => ({
   format: 'foundry-studio/fuzzer', version: 1, ran: new Date(at).toISOString(), toolVersion: version, settings: request,
   stopped: r.stopped, calls: r.calls, seconds: r.seconds, coverage: r.coverage, corpus: r.corpus,
-  tests: r.tests.map((t) => ({ name: t.name, verdict: verdict(t, r.calls).word, reason: t.reason, sequence: t.sequence })),
+  tests: r.tests.map((t) => ({ name: t.name, verdict: verdict(t, r.calls, request.mode, u).word, reason: t.reason, sequence: t.sequence })),
+  // Of these no call succeeded: as counted, or as likely as the lines that ran make it.
+  functions: r.functions, neverSucceeded: u?.sure ? u.never.map((f) => f.name) : [], probablyNeverSucceeded: u?.sure === false ? u.never.map((f) => f.name) : [],
 })
 
 export const EXAMPLE = `// SPDX-License-Identifier: MIT

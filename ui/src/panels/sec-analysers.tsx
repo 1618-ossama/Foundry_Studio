@@ -4,7 +4,7 @@ import { call } from '../backend'
 import { Button, ErrorBox, Modal } from '../components/ui'
 import { errText } from '../lib/format'
 import { get, useStore } from '../store'
-import { setResult, useScan } from './scan-state'
+import { anchored, setResult, useScan } from './scan-state'
 import { TOOL_NAMES, type Report } from './sec-merge'
 
 interface Analyser { name: string; path: string | null; version: string | null; install: string }
@@ -43,7 +43,7 @@ export function Analysers() {
     put({ busy: true })
     setResult(name)
     try {
-      const found = await call<Report[]>('analysers.run', { tool: name })
+      const found = await anchored(await call<Report[]>('analysers.run', { tool: name }))
       // The result is kept also if this panel was closed meanwhile, but not for another project.
       if (get().project?.root === root) setResult(name, { found, version })
       if (alive.current) put({})

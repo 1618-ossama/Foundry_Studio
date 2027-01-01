@@ -5,7 +5,7 @@ import { Code } from '../components/Code'
 import { Badge, Button, Empty, ErrorBox, type Tone } from '../components/ui'
 import { errText } from '../lib/format'
 import { openFile, openPanel, useStore } from '../store'
-import type { Issue } from './audit-model'
+import type { Decision } from './audit-model'
 import { inline, StatusBadge } from './audit-parts'
 import { record, useAudit } from './audit-state'
 import { explained } from './sec-lints'
@@ -22,10 +22,12 @@ export const showIssue = (id: string) => {
   useAudit.setState({ selected: id, tab: 'findings' })
   openPanel('audit')
 }
+/** Whether what was called harmless has to be looked at again, as its code has changed. */
+export const asksAgain = (d?: Decision) => !!d && !d.sure && d.issue.status === 'rejected'
 /** That it is in the audit, and as what. */
-export const Decided = ({ issue }: { issue: Issue }) => <span className="row sec-decided"><span className="mono">{issue.id}</span><StatusBadge of={issue.status} /></span>
+export const Decided = ({ of: d }: { of: Decision }) => <span className="row sec-decided"><span className="mono">{d.issue.id}</span><StatusBadge of={d.issue.status} />{asksAgain(d) && <span className="muted">before the code changed</span>}</span>
 
-export function ScanDetail({ finding: f, issue, onDemo, onDecide }: { finding: Finding; /** Its place in the audit. */ issue?: Issue; onDemo?: (id: string) => void; /** Instead of recording it and showing the audit. */ onDecide?: (status: 'open' | 'rejected') => unknown }) {
+export function ScanDetail({ finding: f, decision, onDemo, onDecide }: { finding: Finding; /** What the audit says about it. */ decision?: Decision; onDemo?: (id: string) => void; /** Instead of recording it and showing the audit. */ onDecide?: (status: 'open' | 'rejected') => unknown }) {
   const fsVersion = useStore((s) => s.fsVersion)
   const [source, setSource] = useState<string>()
   const [error, setError] = useState<string>()
@@ -36,6 +38,7 @@ export function ScanDetail({ finding: f, issue, onDemo, onDecide }: { finding: F
     return () => { live = false }
   }, [f.file, fsVersion])
   const known = explained(f)
+  const status = decision?.issue.status, again = asksAgain(decision)
   const decide = (status: 'open' | 'rejected') => (onDecide ? onDecide(status) : record(f, status))
   return (
     <div className="sec-detail">
@@ -44,10 +47,10 @@ export function ScanDetail({ finding: f, issue, onDemo, onDecide }: { finding: F
           <Badge tone={SEVERITY[f.severity].tone}>{SEVERITY[f.severity].word}</Badge><h3 className="mono">{f.id}</h3>
           <span className="spacer" />
           {known?.demo && onDemo && <Button small icon="play" onClick={() => onDemo(known.demo!)}>See it exploited</Button>}
-          {issue && <Decided issue={issue} />}
-          {issue?.status !== 'rejected' && issue && <Button small icon="shield" onClick={() => showIssue(issue.id)}>Open in audit</Button>}
-          {(!issue || issue.status === 'rejected') && <Button small icon="plus" title="Record it as a finding in this project's audit" onClick={() => decide('open')}>Add to audit</Button>}
-          {!issue && <Button small title="Remember in the audit that this is no flaw. It stays out of the report" onClick={() => decide('rejected')}>Not a flaw</Button>}
+          {decision && <Decided of={decision} />}
+          {decision && status !== 'rejected' && <Button small icon="shield" onClick={() => showIssue(decision.issue.id)}>Open in audit</Button>}
+          {(!decision || status === 'rejected') && <Button small icon="plus" title="Record it as a finding in this project's audit" onClick={() => decide('open')}>Add to audit</Button>}
+          {(!decision || again) && <Button small title={again ? 'Say so for the code as it is now' : 'Remember in the audit that this is no flaw. It stays out of the report'} onClick={() => decide('rejected')}>{again ? 'Still not a flaw' : 'Not a flaw'}</Button>}
           {f.file && <Button small icon="edit" onClick={() => openFile(f.file!, f.line ?? 1)}>Open in editor</Button>}
         </div>
         <p>{inline(f.message)}</p>

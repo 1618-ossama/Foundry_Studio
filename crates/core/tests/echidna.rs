@@ -27,6 +27,14 @@ contract Asserting {
     function harmless(uint8) public pure {}
 }
 
+contract Both {
+    uint8 n;
+    function set(uint8 a) public { n = a; }
+    function property_of(uint8 a) public pure returns (bool) { assert(a < 100); return true; }
+    function property_low() public view returns (bool) { return n < 10; }
+    function echidna_low() public view returns (bool) { return n < 10; }
+}
+
 contract Payable {
     bool paid;
     function pay() public payable { if (msg.value >= 1000) paid = true; }
@@ -270,6 +278,15 @@ fn assertions_value_senders_and_time() {
     assert!(step["sequence"].as_array().unwrap().iter().filter(|s| s["function"] != "").all(|s| number(&s["args"][0]) > 200));
     assert_eq!(test(&r, "harmless(uint8)")["status"], "passed");
     assert_eq!(r["tests"].as_array().unwrap().len(), 2);
+    // Echidna cannot say how its calls ended.
+    assert!(r["functions"].is_null(), "{r:#}");
+
+    // Properties are for the other mode. What only has such a name is a function like any other.
+    let r = p.run("Both", json!({ "mode": "assertion" }));
+    let mut seen: Vec<(&str, &str)> =
+        r["tests"].as_array().unwrap().iter().map(|t| (t["name"].as_str().unwrap(), t["status"].as_str().unwrap())).collect();
+    seen.sort_unstable();
+    assert_eq!(seen, [("property_of(uint8)", "failed"), ("set(uint8)", "passed")], "{r:#}");
 
     let r = p.run("Payable", json!({}));
     let t = test(&r, "property_unpaid()");

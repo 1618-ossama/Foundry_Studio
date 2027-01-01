@@ -2,8 +2,9 @@
 import { create as store } from 'zustand'
 import { call } from '../backend'
 import { errText } from '../lib/format'
+import { places, type Places } from '../lib/solidity'
 import { beforeLeaving, get, openPanel, toast, useStore } from '../store'
-import { create, FILE, inScopeHashes, nextId, originOf, parse, print, rating, recorded, template, verdict, type Audit, type Base, type Issue, type Proof, type Surface } from './audit-model'
+import { create, decisions, FILE, inScopeHashes, nextId, originOf, outcome, parse, placed, print, rating, template, type Audit, type Base, type Issue, type Placed, type Proof, type Surface } from './audit-model'
 import type { Facts } from './audit-report'
 import { ownFile, scanned, useScan } from './scan-state'
 import { explained } from './sec-lints'
@@ -19,6 +20,8 @@ interface State {
   /** As last read or written, to notice changes made elsewhere. */
   text: string | null
   error: string | null
+  /** By issue, where its code is now. */
+  places: Record<string, Placed>
   /** Evidence is gathered anew in each session: it describes the code as it is. */
   surface?: Surface[]
   sources?: Record<string, string>
@@ -29,7 +32,7 @@ interface State {
   selected: string | null
   tab: 'scope' | 'surface' | 'checklist' | 'findings' | 'report'
 }
-const EMPTY: State = { root: null, loading: false, audit: null, text: null, error: null, surface: undefined, sources: undefined, coverage: undefined, problems: [], gathering: null, selected: null, tab: 'scope' }
+const EMPTY: State = { root: null, loading: false, audit: null, text: null, error: null, places: {}, surface: undefined, sources: undefined, coverage: undefined, problems: [], gathering: null, selected: null, tab: 'scope' }
 export const useAudit = store<State>(() => EMPTY)
 const put = useAudit.setState
 const now = useAudit.getState
@@ -40,6 +43,22 @@ let writing: Promise<unknown> = Promise.resolve()
 /** Changes made here so far. */
 let edits = 0
 let unsaved = false
+
+/** The files that issues are about, as they are now: each is read once for each state of the project. */
+let texts: { of: string; files: Map<string, Promise<Places | null>> } = { of: '', files: new Map() }
+function fileOf(path: string): Promise<Places | null> {
+  const of = `${now().root}\n${get().fsVersion}`
+  if (texts.of !== of) texts = { of, files: new Map() }
+  if (!texts.files.has(path)) texts.files.set(path, call<string>('project.read', { path }).then(places, () => null))
+  return texts.files.get(path)!
+}
+let following = 0
+/** Finds the code of every issue again. */
+async function follow() {
+  const mine = ++following, { root, audit } = now()
+  const found = await Promise.all((audit?.issues ?? []).map(async (i) => [i.id, i.file && i.line ? placed(i, await fileOf(i.file)) : undefined] as const))
+  if (mine === following && now().root === root) put({ places: Object.fromEntries(found.flatMap(([id, at]) => (at ? [[id, at]] : []))) })
+}
 
 async function load() {
   const root = get().project?.root ?? null
@@ -63,6 +82,7 @@ async function load() {
   if (text === null) return put({ loading: false, audit: null, text: null, error: null })
   try {
     put({ loading: false, audit: parse(text), text, error: null })
+    void follow()
   } catch (e) {
     put({ loading: false, audit: null, text, error: errText(e) })
   }
@@ -74,6 +94,7 @@ export function change(f: (a: Audit) => Audit) {
   const next = f(audit), text = print(next)
   edits++
   put({ audit: next, text })
+  void follow()
   writing = writing.catch(() => {}).then(() => call('audit.save', { root, text }))
   writing.then(() => (unsaved = false), (e) => {
     unsaved = now().root === root
@@ -91,6 +112,15 @@ export async function begin() {
 
 export const patchIssue = (id: string, p: Partial<Issue>) => change((a) => ({ ...a, issues: a.issues.map((i) => (i.id === id ? { ...i, ...p } : i)) }))
 
+/** Moves an issue to another place, and notes the code that is there now. */
+export async function placeIssue(id: string, p: Partial<Pick<Issue, 'file' | 'line'>> = {}) {
+  const was = now().audit?.issues.find((i) => i.id === id), root = now().root
+  if (!was) return
+  const { file, line } = { file: was.file, line: now().places[id]?.line ?? was.line, ...p }
+  const anchor = file && line ? (await fileOf(file))?.anchor(line) : undefined
+  if (now().root === root) patchIssue(id, { file, line, anchor })
+}
+
 /** Records an issue, starting the audit if there is none, and shows it. */
 export async function addIssue(p: Partial<Issue>, show = true): Promise<string | undefined> {
   await load()
@@ -98,30 +128,35 @@ export async function addIssue(p: Partial<Issue>, show = true): Promise<string |
   await begin()
   const { audit } = now()
   if (!audit) return
-  const same = p.origin && audit.issues.find((i) => i.origin === p.origin && i.file === (p.file ?? '') && i.line === (p.line ?? 0))
+  // What a scanner reports has been looked for by its code. Its line may be that of another one in the audit.
+  const same = p.origin && !p.anchor && audit.issues.find((i) => i.origin === p.origin && i.file === (p.file ?? '') && i.line === (p.line ?? 0))
   if (same) toast('info', `Already in the audit as ${same.id}`)
   const id = same ? same.id : nextId(audit.issues)
   if (!same) {
     change((a) => ({ ...a, issues: [...a.issues, { id, title: '', impact: 'medium', likelihood: 'medium', status: 'open', file: '', line: 0, description: '', recommendation: '', ...p }] }))
     if (show) toast('info', `Added to the audit as ${id}`)
+    if (p.file && p.line && !p.anchor) await placeIssue(id)
   }
   put({ selected: id, tab: 'findings' })
   if (show) openPanel('audit')
   return id
 }
 
-/** Takes up what a scanner reports: as a finding, or as no flaw, which keeps it out of the report. */
+/** Takes up what a scanner reports: as a finding, or as no flaw, which keeps it out of the report. Said again of code that has changed, it holds for the code as it is now. */
 export async function record(f: Scanned, status: 'open' | 'rejected', show = true): Promise<string | undefined> {
   const all = useScan.getState().findings ?? []
-  const was = now().audit && recorded(f, now().audit!.issues, all)
+  const here = { file: f.file ?? '', line: f.line ?? 0, origin: originOf(f.sources[0]), anchor: f.sources[0].anchor }
+  const { audit } = now(), was = audit && decisions(audit.issues, all).get(f)
   if (was) {
-    if (was.status === 'rejected' && status === 'open') patchIssue(was.id, { status })
-    put({ selected: was.id, tab: 'findings' })
-    if (show) openPanel('audit')
-    return was.id
+    const { id } = was.issue, back = was.issue.status === 'rejected' && status === 'open'
+    if (!was.sure || back) patchIssue(id, { ...(!was.sure && here), ...(back && { status }) })
+    put({ selected: id, tab: 'findings' })
+    if (show && status === 'open') openPanel('audit')
+    else if (show) toast('info', `${id} holds for the code as it is now`)
+    return id
   }
   const known = explained(f)
-  const issue = { title: f.message, file: f.file ?? '', line: f.line ?? 0, origin: originOf(f.sources[0]), ...rating(f.severity), status, ...(known && { description: `${known.why} ${known.exploit}`, recommendation: known.fix }) }
+  const issue = { title: f.message, ...here, ...rating(f.severity), status, ...(known && { description: `${known.why} ${known.exploit}`, recommendation: known.fix }) }
   const id = await addIssue(issue, show && status === 'open')
   if (id && show && status === 'rejected') toast('info', `Set aside as ${id}, not a flaw`)
   return id
@@ -225,12 +260,10 @@ export async function runProof(id: string) {
   const result = await call<Record<string, any>>('forge.test', { ...conditions, matchPath: proof.path, matchContract: `^${escapeRegex(proof.contract)}$`, matchTest: `^${escapeRegex(proof.test)}\\(` })
   if (now().root !== root) return
   const test = allTests(parseResult(result)).find((t) => t.fn === proof.test || t.kind === 'setup')
-  const ran = test?.kind === 'setup' ? undefined : test?.status
-  const reason = !test ? `Forge found no test ${proof.contract}.${proof.test} in ${proof.path}.` : test.kind === 'setup' ? `setUp failed: ${test.reason ?? 'no reason given'}` : test.status === 'Skipped' ? 'The test skips itself. Write its steps, then remove vm.skip.' : test.reason
   const { audit } = now()
   if (!audit) return
   put({ sources })
-  patchIssue(id, { proof: { ...proof, last: { reproduced: verdict(proof.shows, ran), at: Date.now(), sources: inScopeHashes(audit, sources), ...(reason ? { reason } : {}) } } })
+  patchIssue(id, { proof: { ...proof, last: { ...outcome(proof, test), at: Date.now(), sources: inScopeHashes(audit, sources) } } })
 }
 
 /** Fields that hold text their owner has not been given yet. */
@@ -241,7 +274,7 @@ beforeLeaving.add(async () => {
 })
 
 useStore.subscribe((s, p) => {
-  if (s.project?.root !== p.project?.root || s.fsVersion !== p.fsVersion) void load()
+  if (s.project?.root !== p.project?.root || s.fsVersion !== p.fsVersion) void load().then(follow)
   // What was read from the code no longer describes it.
   if (s.contracts !== p.contracts && now().surface && !now().gathering) void call<Surface[]>('audit.surface').then((surface) => put({ surface }), () => {})
   if (s.fsVersion !== p.fsVersion && now().sources) void call<Record<string, string>>('audit.sources').then((sources) => put({ sources }), () => {})

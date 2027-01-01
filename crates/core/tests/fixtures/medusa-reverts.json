@@ -1,0 +1,122 @@
+{
+	"contractRevertMetrics": {
+		"Kinds": {
+			"name": "Kinds",
+			"functionRevertMetrics": {
+				"bare": {
+					"name": "bare",
+					"totalCalls": 9308,
+					"totalReverts": 9308,
+					"pct": 1,
+					"prevPct": 0,
+					"revertReasonMetrics": {
+						"unknown": {
+							"reason": "unknown",
+							"count": 9308,
+							"pct": 1,
+							"prevPct": 0
+						}
+					}
+				},
+				"custom": {
+					"name": "custom",
+					"totalCalls": 14497,
+					"totalReverts": 14497,
+					"pct": 1,
+					"prevPct": 0,
+					"revertReasonMetrics": {
+						"Locked": {
+							"reason": "Locked",
+							"count": 14497,
+							"pct": 1,
+							"prevPct": 0
+						}
+					}
+				},
+				"odd": {
+					"name": "odd",
+					"totalCalls": 9515,
+					"totalReverts": 9515,
+					"pct": 1,
+					"prevPct": 0,
+					"revertReasonMetrics": {
+						"\"\u003cb\u003e\nnew line": {
+							"reason": "\"\u003cb\u003e\nnew line",
+							"count": 9515,
+							"pct": 1,
+							"prevPct": 0
+						}
+					}
+				},
+				"overflows": {
+					"name": "overflows",
+					"totalCalls": 11067,
+					"totalReverts": 11067,
+					"pct": 1,
+					"prevPct": 0,
+					"revertReasonMetrics": {
+						"panic: arithmetic underflow/overflow": {
+							"reason": "panic: arithmetic underflow/overflow",
+							"count": 11067,
+							"pct": 1,
+							"prevPct": 0
+						}
+					}
+				},
+				"panics": {
+					"name": "panics",
+					"totalCalls": 13875,
+					"totalReverts": 13875,
+					"pct": 1,
+					"prevPct": 0,
+					"revertReasonMetrics": {
+						"panic: division by zero": {
+							"reason": "panic: division by zero",
+							"count": 13875,
+							"pct": 1,
+							"prevPct": 0
+						}
+					}
+				},
+				"pay": {
+					"name": "pay",
+					"totalCalls": 12740,
+					"totalReverts": 11350,
+					"pct": 0.890894819466248,
+					"prevPct": 0,
+					"revertReasonMetrics": {
+						"no": {
+							"reason": "no",
+							"count": 11350,
+							"pct": 0.890894819466248,
+							"prevPct": 0
+						}
+					}
+				},
+				"twice": {
+					"name": "twice",
+					"totalCalls": 17678,
+					"totalReverts": 0,
+					"pct": 0,
+					"prevPct": 0,
+					"revertReasonMetrics": {}
+				},
+				"twice0": {
+					"name": "twice0",
+					"totalCalls": 16885,
+					"totalReverts": 16885,
+					"pct": 1,
+					"prevPct": 0,
+					"revertReasonMetrics": {
+						"first": {
+							"reason": "first",
+							"count": 16885,
+							"pct": 1,
+							"prevPct": 0
+						}
+					}
+				}
+			}
+		}
+	}
+}

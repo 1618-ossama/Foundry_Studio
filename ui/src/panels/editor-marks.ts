@@ -10,7 +10,7 @@ import { escapeGlob, escapeRegex } from './tests-model'
 type Editor = monaco.editor.IStandaloneCodeEditor
 type Lane = monaco.editor.GlyphMarginLane
 
-const ICON = { Success: 'pass edt-passed', Failure: 'error edt-failed', Skipped: 'circle-slash' }
+const ICON = { Success: 'pass edt-passed', Failure: 'error edt-failed', Skipped: 'circle-slash', Nothing: 'warning edt-nothing' }
 const SAID = { Success: 'Passed', Failure: 'Failed', Skipped: 'Skipped' }
 
 function marks(contracts: TestContract[], found: Map<string, Outcome>, busy: boolean): monaco.editor.IModelDeltaDecoration[] {
@@ -25,15 +25,16 @@ function marks(contracts: TestContract[], found: Map<string, Outcome>, busy: boo
   })
   const { Left, Right } = monaco.editor.GlyphMarginLane
   return contracts.flatMap((c) => {
-    const all = c.tests.map((t) => outcomeOf(found, c.name, t.name)?.status)
+    const known = c.tests.map((t) => outcomeOf(found, c.name, t.name)), all = known.map((o) => o?.status), empty = known.some((o) => o?.nothing)
     const whole = all.includes('Failure') ? 'Failure' : all.every((s) => s === 'Success') ? 'Success' : undefined
+    const said = !whole ? '' : whole === 'Success' && empty ? 'Passed, but not everything was tested. ' : `${SAID[whole]}. `
     return [
-      mark(c.line, Left, whole ? ICON[whole] : 'run-all', `${whole ? `${SAID[whole]}. ` : ''}Run all tests of ${c.name}`),
+      mark(c.line, Left, whole ? ICON[whole === 'Success' && empty ? 'Nothing' : whole] : 'run-all', `${said}Run all tests of ${c.name}`),
       ...c.tests.flatMap((t) => {
         const o = outcomeOf(found, c.name, t.name)
-        const said = o ? `${SAID[o.status]}${o.reason ? `: ${o.reason}` : ''}. ` : ''
+        const said = o ? o.nothing ? `Passed. ${o.nothing} ` : `${SAID[o.status]}${o.reason ? `: ${o.reason}` : ''}. ` : ''
         return [
-          mark(t.line, Left, o ? ICON[o.status] : 'play', `${said}Run ${t.name} (Ctrl+Enter)`),
+          mark(t.line, Left, o ? ICON[o.nothing ? 'Nothing' : o.status] : 'play', `${said}Run ${t.name} (Ctrl+Enter)`),
           mark(t.line, Right, 'bug', `Debug ${t.name} (Ctrl+Shift+Enter)`),
         ]
       }),

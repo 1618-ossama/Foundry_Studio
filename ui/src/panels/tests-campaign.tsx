@@ -63,7 +63,7 @@ export function Campaign({ tests }: { tests: Test[] }) {
                   {rows.map((r, i) => (
                     <tr key={r.seed} title={r.reason}>
                       <td>{i + 1}</td>
-                      <td><StatusBadge status={r.status} /></td>
+                      <td><StatusBadge as={r.nothing ? 'Nothing' : r.status} /></td>
                       <td><Hash value={r.seed} label={false} /></td>
                       <td className="num">{r.runs === undefined ? '—' : int(r.runs)}</td>
                       <td className="num">{(fuzz ? r.mean : r.calls) === undefined ? '—' : int((fuzz ? r.mean : r.calls)!)}</td>

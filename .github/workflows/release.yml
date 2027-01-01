@@ -32,7 +32,7 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
         flavor: ['', '--with-foundry']
     runs-on: ${{ matrix.runner }}
-    # The aarch64 build has never been run: do not let it hold back the x86-64 release.
+    # Nobody has tried the aarch64 files on real hardware: do not let them hold back the x86-64 release.
     continue-on-error: ${{ matrix.runner == 'ubuntu-24.04-arm' }}
     env:
       # Repository variable, unset until there is somewhere to host updates.

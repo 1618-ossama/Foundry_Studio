@@ -10,6 +10,7 @@
 .tests-cell.Success { background: rgb(10 172 35 / .16); color: var(--good-text); }
 .tests-cell.Failure { background: rgb(220 60 61 / .3); color: var(--critical-text); }
 .tests-cell.Skipped { background: rgb(251 179 21 / .14); color: var(--warning); }
+.tests-cell.Nothing { background: rgb(241 138 89 / .22); color: var(--serious); }
 .tests-cell:hover { border-color: var(--muted); }
 .tests-cell.on { border-color: var(--text); }
 .tests-body { flex: 1; min-height: 0; }
@@ -18,7 +19,7 @@
 .tests-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) 62px 76px 56px; gap: 8px; align-items: center; width: 100%; text-align: left; padding: 3px 10px; }
 .tests-row:hover, .tests-row.on { background: var(--hover); }
 .tests-row.on { box-shadow: inset 2px 0 var(--accent); }
-.tests-mark { display: grid; } .tests-mark.Success { color: var(--good-text); } .tests-mark.Failure { color: var(--critical-text); } .tests-mark.Skipped { color: var(--warning); }
+.tests-mark { display: grid; } .tests-mark.Success { color: var(--good-text); } .tests-mark.Failure { color: var(--critical-text); } .tests-mark.Skipped { color: var(--warning); } .tests-mark.Nothing { color: var(--serious); }
 .tests-kind { color: var(--muted); font-size: 11.5px; }
 .tests-num { color: var(--muted); font-size: 11.5px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tests-tree { container-type: inline-size; padding-bottom: 8px; }

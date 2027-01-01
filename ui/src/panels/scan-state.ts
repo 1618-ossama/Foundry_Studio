@@ -2,6 +2,7 @@
 import { create } from 'zustand'
 import { call } from '../backend'
 import { errText } from '../lib/format'
+import { places } from '../lib/solidity'
 import { get, refreshFiles, useStore } from '../store'
 import { merge, type Finding, type Report } from './sec-merge'
 
@@ -28,6 +29,13 @@ function put(p: Partial<State>) {
   })
 }
 
+/** Notes with each report the code it is about, which is how the audit knows it again. Without that, a decision has to be made anew. */
+export async function anchored(found: Report[]): Promise<Report[]> {
+  const files = [...new Set(found.flatMap((r) => r.file ?? []))]
+  const read = new Map(await Promise.all(files.map(async (path) => [path, await call<string>('project.read', { path }).then(places, () => undefined)] as const)))
+  return found.map((r) => ({ ...r, anchor: r.file && r.line ? read.get(r.file)?.anchor(r.line, r.column ?? 0) : undefined }))
+}
+
 let running: Promise<void> | undefined
 /** Runs forge lint. Whoever asks while it runs waits for the same answer. It fails like the call itself. */
 export const scan = (): Promise<void> => (running ??= lint().finally(() => (running = undefined)))
@@ -35,7 +43,7 @@ async function lint() {
   const root = get().project?.root, version = get().fsVersion
   put({ busy: true, error: undefined })
   try {
-    const found = (await call<Omit<Report, 'tool'>[]>('forge.lint')).map((f) => ({ ...f, tool: 'forge lint' }))
+    const found = await anchored((await call<Omit<Report, 'tool'>[]>('forge.lint')).map((f) => ({ ...f, tool: 'forge lint' })))
     if (get().project?.root === root) put({ lint: { found, version }, busy: false })
   } catch (e) {
     if (get().project?.root === root) put({ lint: undefined, busy: false, error: { message: errText(e), detail: (e as { detail?: string }).detail } })
