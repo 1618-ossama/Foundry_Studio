@@ -244,6 +244,7 @@ impl Studio {
             "optimizerRuns": config["optimizer_runs"].as_u64(),
             "viaIr": config["via_ir"] == true,
             "evmVersion": config["evm_version"].as_str(),
+            "hardfork": config["hardfork"].as_str(),
         }))
     }
 

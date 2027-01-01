@@ -57,7 +57,7 @@ export default function Consensus() {
       </Toolbar>
       <div className="grow">
         <div className="pad">
-          <Note><strong>A simplified model, not a real network.</strong> 32 validators, epochs of {EPOCH} slots, one vote per validator per epoch, LMD-GHOST fork choice, finality at two thirds of stake. No slashing, proposer boost, committee aggregation or inactivity leak. {scenario.hint}</Note>
+          <Note><strong>A simplified model, not a real network.</strong> 32 validators, epochs of {EPOCH} slots, one vote per validator per epoch, LMD-GHOST fork choice, finality at two thirds of stake. No slashing, proposer boost, committee aggregation or inactivity leak, and none of the builders that bring the content of a block apart from its proposal since Glamsterdam. {scenario.hint}</Note>
           <div className="consensus-controls">
             {slider('offline', 'Offline stake', 80, '%', 5)}
             {slider('adversarial', 'Adversarial stake', 50, '%', 5)}

@@ -6,7 +6,7 @@ export interface Context { sources: Record<string, string>; tools: string[]; /**
 export interface Facts {
   proofs: Record<string, string | null>
   forge: string | null
-  settings: { solc: string[]; optimizer: boolean; optimizerRuns: number | null; viaIr: boolean; evmVersion: string | null } | null
+  settings: { solc: string[]; optimizer: boolean; optimizerRuns: number | null; viaIr: boolean; evmVersion: string | null; hardfork?: string | null } | null
   /** Tools that are not part of Foundry and were used. */
   others: { name: string; version: string | null }[]
 }
@@ -44,7 +44,7 @@ const NAMES: Record<string, string> = { slither: 'Slither', medusa: 'Medusa', ec
 export function versions({ forge, settings: s, others }: Omit<Facts, 'proofs'>): string[] {
   return [
     `forge ${forge ?? 'of unknown version'}`,
-    s ? `Solidity compiler ${s.solc.join(', ') || 'of unknown version, as nothing is built'}, optimizer ${s.optimizer ? `on${s.optimizerRuns === null ? '' : ` (${s.optimizerRuns} runs)`}` : 'off'}, via_ir ${s.viaIr ? 'on' : 'off'}, EVM version ${s.evmVersion ?? 'the compiler’s default'}` : 'The compiler settings could not be read.',
+    s ? `Solidity compiler ${s.solc.join(', ') || 'of unknown version, as nothing is built'}, optimizer ${s.optimizer ? `on${s.optimizerRuns === null ? '' : ` (${s.optimizerRuns} runs)`}` : 'off'}, via_ir ${s.viaIr ? 'on' : 'off'}, EVM version ${s.evmVersion ?? 'the compiler’s default'}${s.hardfork ? `, run under the rules of ${s.hardfork}` : ''}` : 'The compiler settings could not be read.',
     ...others.map((t) => `${NAMES[t.name] ?? t.name} ${t.version ?? 'of unknown version'}`),
   ]
 }

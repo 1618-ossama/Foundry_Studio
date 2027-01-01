@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
 import { short } from '../lib/format'
-import { ambiguous } from '../lib/names'
+import { ambiguous, FIXED } from '../lib/names'
 import type { DecodedCall } from '../plugins/registry'
 import { guard, useStore } from '../store'
 import { Icon, type IconName } from './Icon'
@@ -121,7 +121,7 @@ export function CalledName({ to, call, labels }: { to: string; call: DecodedCall
 /** Click copies. Addresses show their label when known. */
 export function Hash({ value, full, label = true }: { value?: string | null; full?: boolean; label?: boolean }) {
   const labels = useLabels()
-  const known = value && label ? labels[value.toLowerCase()] : undefined
+  const known = value && label ? labels[value.toLowerCase()] ?? FIXED[value.toLowerCase()] : undefined
   const [copied, setCopied] = useState(false)
   if (!value) return <span className="muted">—</span>
   const copy = (e: { stopPropagation(): void }) => {

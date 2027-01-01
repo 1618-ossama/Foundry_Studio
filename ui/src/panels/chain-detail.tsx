@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import type { Labels } from '../components/labels'
 import { Badge, Button, Hash, KV } from '../components/ui'
 import { decodeCall } from '../lib/abi'
@@ -38,10 +38,14 @@ export function BlockDetail({ block, parent, onParent }: { block: RpcBlock; pare
           )}
         </span>],
         ['Timestamp', time(block.timestamp)],
-        ['Gas used', `${int(block.gasUsed)} of ${int(block.gasLimit)}`],
+        ['Gas used', block.blockAccessListHash
+          ? <span key="g">{int(block.gasUsed)} of {int(block.gasLimit)}<small className="muted chain-gas-note">The larger of two counts: gas for what ran, and gas for new state. Its transactions pay for both.</small></span>
+          : `${int(block.gasUsed)} of ${int(block.gasLimit)}`],
         ['Base fee', block.baseFeePerGas ? gwei(block.baseFeePerGas) : '—'],
         ['Producer', <Hash key="m" value={block.miner} />],
         ['State root', <Hash key="s" value={block.stateRoot} label={false} />],
+        ...(block.slotNumber ? [['Slot', int(block.slotNumber)] as [string, string]] : []),
+        ...(block.blockAccessListHash ? [['Access list', <span key="a" title="Of all accounts and storage that the block read or changed, so that nodes can work on its transactions at the same time"><Hash value={block.blockAccessListHash} label={false} /></span>] as [string, ReactNode]] : []),
       ]} />
       {block.transactions.length ? (
         <div className="chain-scroll">

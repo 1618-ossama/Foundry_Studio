@@ -217,13 +217,14 @@ This guide, offline. With **Follow panel** on, opening a panel through the app (
 Follows the chain live, including reorganisations. Search takes a block number, transaction hash or address. Select a transaction to inspect it.
 
 - **Base fee** is burned and adjusts with how full recent blocks were (EIP-1559).
+- **Gas used** is, since Glamsterdam, the larger of two counts, for what ran and for new state. The transactions pay for both, so together they can pay for more than the block shows.
 - **State root** commits to every account and storage slot after the block.
 
 ### Transaction
 
 One mined transaction from request to state change: sender, target, calldata, receipt, and its calls, events and storage differences, all decoded.
 
-- The **intrinsic cost** of any transaction is 21,000 gas, plus calldata.
+- The **intrinsic cost** of a transaction is what it pays before any code runs: 21,000 gas and its calldata. [Since Glamsterdam](#network-upgrades), a call without value pays 15,000, and ETH for an account that did not exist 183,600 more.
 - `status 0` means it reverted: state changes are undone, but gas is still paid.
 - **Logs** are emitted by events. Contracts cannot read them; off-chain code can.
 
@@ -260,7 +261,8 @@ Steps through a mined transaction, a simulated call or a test, by source line or
 - State that the run has not touched so far has no value here. *Storage* reads it from the node.
 - On a node the app did not start, reading variables runs the block again up to the transaction, with many requests, so it waits until you press *Read variables*.
 
-- The **stack** holds up to 1024 words of 32 bytes; only the items near the top are reachable by `DUP` and `SWAP`.
+- The **stack** holds up to 1024 words of 32 bytes; only the items near the top are reachable by `DUP` and `SWAP`, and by `DUPN` and `SWAPN` since Glamsterdam.
+- **Gas** of a step is all that it cost, without what a call spent inside. The end of a call has costs as well: storing the code of a new contract, the gas that a failure burns, and since Glamsterdam the gas for new state that comes back. In a test, Forge runs each call as a transaction of its own, whose base cost stands beside the call.
 - **Memory** is cleared after each call and costs more the further it grows.
 - **Storage** persists between transactions and is the most expensive to write.
 
@@ -296,7 +298,7 @@ forge inspect <Contract> storageLayout
 
 ### Bytecode
 
-Disassembles a contract or pasted hex. **Creation code** runs once and returns the **runtime code** that is stored on chain. Each instruction is explained in the [opcode reference](#opcode-reference).
+Disassembles a contract or pasted hex. **Creation code** runs once and returns the **runtime code** that is stored on chain. Each instruction is explained in the [opcode reference](#opcode-reference). The size is compared with the limit on mainnet now and, where that is different, before or after the nearest [upgrade](#network-upgrades).
 
 ### Notebook
 
@@ -314,6 +316,8 @@ An experiment as one file: the chain state, node settings, address labels, the c
 Starts and configures Anvil (fork URL, block time, hardfork, base fee) and controls it while it runs: mining, time travel, balances, impersonation, snapshots, reorganisations. *Scenarios* save the whole chain state to disk. Anvil ends with the app.
 
 Forking copies state on demand from a remote RPC, so you can act on real contracts locally. It needs network access. A fixed block number makes runs repeatable, but public endpoints usually keep only recent state: leave the block empty there, or use an archive endpoint.
+
+**Hardfork** sets the rules of the chain, for example those of [Glamsterdam](#network-upgrades) before it comes. A fork has the rules that its chain has at that block, unless you choose others.
 
 After a change that mines no block, such as *Set balance*, open panels read again. A change made outside the app, such as in a terminal, shows when you come back to the window or show a panel again.
 
@@ -364,6 +368,8 @@ Runs `forge test` under conditions you choose: unit, fuzz, invariant and fork te
 - *History* compares two runs.
 
 **Under other compiler settings** (*Optimizer runs*, *EVM version*, *Compile via IR*), here and in *Gas*, a run compiles in a folder of the app's own, and your build stays as it is. Only if a test could notice, because it reads from `out/` or the project allows `ffi`, the run uses the project's folder, and the next build compiles everything again.
+
+**Under other rules.** `amsterdam` as *EVM version* runs your code as it is under the rules of [Glamsterdam](#network-upgrades), since compilers do not build for it yet. In the terminal this is `forge test --hardfork amsterdam`. Tests on a fork go by your project as well, and not by the chain: if that has newer rules, the results say so.
 
 **Debug opcodes** runs one test again with every step recorded, and opens it at the last line of your own code before the failure. Of a failed test that is on screen this run is recorded beforehand, so that the debugger opens at once. It is recorded again if anything has changed since, and never beforehand for a test that starts programs, uses files or the environment, or reaches a node. From there you can go line by line, also backwards. It needs no node, and *Run again* compares the result after you change the code. The menu next to the test name switches between `setUp()`, the calls of an invariant sequence and the test itself.
 
@@ -449,7 +455,7 @@ forge test --mutate src/Vault.sol
 
 ### Gas
 
-Cost per function from `forge test --gas-report`. It compares contracts that share a function, and compares against a saved baseline or another optimizer setting. A baseline measured by another release of Forge is marked, since releases count gas differently. Try the *EVM lab* sample.
+Cost per function from `forge test --gas-report`. It compares contracts that share a function, and compares against a saved baseline, another optimizer setting, or the rules before and after a [network upgrade](#network-upgrades). A baseline measured by another release of Forge is marked, since releases count gas differently. Try the *EVM lab* sample.
 
 Numbers depend on the inputs your tests use and on optimizer settings. In the terminal:
 
@@ -746,9 +752,34 @@ function invariant_Solvent() public view {
 
 A **handler** wraps the contract and bounds inputs, so random sequences spend their calls on meaningful actions. When an invariant breaks, Forge shrinks the sequence to a shorter counterexample.
 
+### Network upgrades
+
+An upgrade (or hardfork) changes what code may do and what it costs. **Glamsterdam** begins on mainnet on 26 January 2027 and has begun on the test networks Sepolia and Hoodi. The tools call it `amsterdam`. Rollups follow when they decide to.
+
+| | Before | Since Glamsterdam |
+|---|---|---|
+| Payment to an account that exists | 21,000 gas | 21,000 gas |
+| Payment to a new account | 21,000 | 204,600 |
+| Base cost of a call without value | 21,000 | 15,000 |
+| First write to a new storage slot | 22,100 | 110,020 |
+| First change of a slot that was in use | 5,000 | 12,100 |
+| `CREATE`, without the code | 32,000 | 195,600 |
+| Each byte of a contract's code | 200 | 1,530 |
+| First access to another account | 2,600 | 3,000 |
+| Each byte of calldata, at least | 10 or 40 | 64 |
+| Largest contract, largest init code | 24,576 and 49,152 bytes | 65,536 and 131,072 bytes |
+
+- **Gas for new state** counts apart from gas for what runs: 1,530 for each byte that every node has to keep from then on. It comes back at once if the new slot is emptied in the same transaction, or if the call that made it fails.
+- **Large contracts need large blocks.** The code of the largest one takes 100 million gas. Anvil's blocks hold 30 million unless you choose more in *Node*.
+- **Every transfer of ETH to another account is an event**, `Transfer`, of the address `0xffff…fffe`. Code that counts the events of a transaction sees more of them.
+- **New instructions**: `SLOTNUM` gives the number of the slot, `DUPN`, `SWAPN` and `EXCHANGE` reach deeper into the stack.
+- `SELFDESTRUCT` in the transaction that created the contract no longer burns ETH that is left to the contract itself.
+
+To see what it means for your contracts: *Gas → Compare → Before and after an upgrade* runs the same code under both rules. *Node* and *Tests* let you choose the rules. Forge 1.10 and 1.11 are not exact for deployments under the new ones; the receipt on a local node is.
+
 ### Opcode reference
 
-In the app, this page has a table of every instruction with its stack items and gas. Stack items are listed top first. Gas is the base cost; memory expansion, cold access and data size add to it.
+In the app, this page has a table of every instruction with its stack items and gas, under the rules you choose. Stack items are listed top first. Gas is the base cost; what can add to it stands below the effect, but for memory expansion and data size.
 
 ### Keyboard shortcuts
 

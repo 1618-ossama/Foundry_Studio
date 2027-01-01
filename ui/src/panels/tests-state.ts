@@ -2,6 +2,7 @@
 import { create } from 'zustand'
 import { call } from '../backend'
 import { errText } from '../lib/format'
+import { forgeRules } from '../lib/upgrades'
 import { build, get, loadContracts, openPanel, set, useStore, type Job, type TestRun } from '../store'
 import { allTests, escapeGlob, escapeRegex, gasOf, parseResult, slim, testedNothing, toShow, type Status, type Test } from './tests-model'
 
@@ -81,7 +82,8 @@ export function formOpts(form: Form): Record<string, unknown> {
     const text = String(v).trim()
     if (!text) continue
     const f = FIELDS.find((x) => x.key === k)
-    out[k] = f && 'int' in f ? Number(text) : text
+    if (k === 'evmVersion') Object.assign(out, forgeRules(text))
+    else out[k] = f && 'int' in f ? Number(text) : text
   }
   return out
 }
@@ -109,6 +111,7 @@ export async function run(label: string, overrides: Record<string, unknown> = {}
   for (const k in opts) if (opts[k] === undefined) delete opts[k]
   put({ running: label, stopping: false, error: null })
   const started = performance.now()
+  const rules = opts.forkUrl ? call<TestRun['rules'] | null>('fork.rules', opts).catch(() => null) : undefined
   try {
     const traces = Date.now(), result = await forgeTest({ ...opts, traces })
     if (get().project?.root !== root) return
@@ -117,6 +120,8 @@ export async function run(label: string, overrides: Record<string, unknown> = {}
     const entry: TestRun = { at: Date.now(), label, opts, ms: Math.round(performance.now() - started), result, traces }
     const last = get().runs.at(-1), before = last && allTests(parseResult(last.result))
     set((s) => ({ runs: [...s.runs.slice(-29).map((r) => ({ ...r, result: slim(r.result) })), entry] }))
+    // Its answer may come later, and is not waited for.
+    void rules?.then((older) => older && set((s) => ({ runs: s.runs.map((r) => (r.at === entry.at ? { ...r, rules: older } : r)) })))
     const tests = allTests(parseResult(result))
     put({ selected: toShow(tests, useTests.getState().selected, before)?.id ?? null })
     // What was wrong with the last build may be mended.

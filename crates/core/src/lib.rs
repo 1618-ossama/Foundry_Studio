@@ -202,6 +202,7 @@ impl Studio {
             "anvil.start" => self.anvil_start(args(p)?),
             "anvil.attach" => self.anvil_attach(args(p)?),
             "anvil.stop" => self.anvil_stop(),
+            "fork.rules" => self.fork_rules(args(p)?),
             "anvil.status" => out(self.anvil_status()),
             "rpc.call" => self.rpc_call(args(p)?),
             "trace.end" => self.trace_end(args(p)?),

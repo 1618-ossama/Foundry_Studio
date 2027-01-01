@@ -12,18 +12,10 @@ import { shared, useStore } from '../store'
 import { creationName } from './dbg-creation'
 import type { useContracts } from './dbg-names'
 import type { Run } from './dbg-load'
-import { memHex, preimages, slotNamer, word } from './dbg-trace'
+import { memHex, moves, preimages, slotNamer, word } from './dbg-trace'
 import { noVariables, VarsView } from './dbg-vars'
 
 type Names = ReturnType<typeof useContracts>
-
-/** How many items an opcode removes and adds, to tell which stack entries are new. */
-function effect(op: string): [number, number] {
-  if (op.startsWith('DUP')) return [0, 1]
-  if (op.startsWith('SWAP')) return [0, 0]
-  const info = BY_NAME.get(op)
-  return info ? [info.inputs.length, info.outputs.length] : [0, 0]
-}
 
 export function StackView({ run, i, against }: { run: Run; i: number; /** Stack of the same instruction in the run compared with. */ against?: Hex[] }) {
   const [dec, setDec] = useState(false)
@@ -32,18 +24,17 @@ export function StackView({ run, i, against }: { run: Run; i: number; /** Stack 
   const prev = s.gap ? undefined : run.steps[i - 1]
   const same = prev && prev.depth === s.depth
   const inputs = useMemo(() => {
-    const info = BY_NAME.get(s.op)
-    if (s.op.startsWith('DUP')) return { [Number(s.op.slice(3)) - 1]: 'copied' } as Record<number, string>
-    if (s.op.startsWith('SWAP')) return { 0: 'swap', [Number(s.op.slice(4))]: 'swap' } as Record<number, string>
-    return Object.fromEntries((info?.inputs ?? []).map((n, k) => [k, n]))
-  }, [s.op])
+    const { copies, swaps } = moves(s)
+    if (copies !== undefined) return { [copies]: 'copied' } as Record<number, string>
+    if (swaps) return Object.fromEntries(swaps.map((k) => [k, 'swap']))
+    return Object.fromEntries((BY_NAME.get(s.op)?.inputs ?? []).map((n, k) => [k, n]))
+  }, [s])
   const changed = (k: number) => {
     if (!prev) return false
     // After a call returns, the success flag on top is the only new value.
     if (!same) return prev.depth > s.depth && k === 0
-    const [, outputs] = effect(prev.op)
-    if (prev.op.startsWith('SWAP')) return k === 0 || k === Number(prev.op.slice(4))
-    return k < outputs
+    const { swaps } = moves(prev)
+    return swaps ? swaps.includes(k) : k < (BY_NAME.get(prev.op)?.outputs.length ?? 0)
   }
   return (
     <div className="dbg-pane fill">

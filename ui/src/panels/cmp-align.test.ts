@@ -153,10 +153,10 @@ describe('effects', () => {
   const call: S = [1, 'CALL', [0, 0, 0, 0, 0, CALLEE, 1000]]
 
   it('counts the gas of a frame with its callees', () => {
-    const r = run([[0, 'PUSH1'], [1, 'STATICCALL', [0, 0, 0, 0, CALLEE, 1000]], [0, 'PUSH1', [], 2], [2, 'STOP', [], 2], [2, 'STOP', [1]]], [{}, { gas: 500, gasCost: 400 }, { gas: 300 }])
+    const r = run([[0, 'PUSH1'], [1, 'STATICCALL', [0, 0, 0, 0, CALLEE, 1000]], [0, 'PUSH1', [], 2], [2, 'STOP', [], 2], [2, 'STOP', [1]]], [{}, { gas: 999_997, gasCost: 400 }, { gas: 300 }, { gas: 297, gasCost: 0 }, { gas: 999_894 }])
     // The call costs 400 of which 300 went to the callee.
-    expect(frameGas(r, r.frames[1])).toBe(6)
-    expect(frameGas(r, r.frames[0])).toBe(3 + 100 + 6 + 3)
+    expect(frameGas(r, r.frames[1])).toBe(3)
+    expect(frameGas(r, r.frames[0])).toBe(3 + 100 + 3 + 3)
   })
 
   it('keeps the last write of each slot and drops those of reverted calls', () => {

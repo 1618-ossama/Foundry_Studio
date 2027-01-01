@@ -272,6 +272,8 @@ describe('the report', () => {
   it('names the versions and settings', () => {
     expect(versions({ forge: '1.0.0', settings: { solc: ['0.8.30'], optimizer: true, optimizerRuns: 200, viaIr: false, evmVersion: 'cancun' }, others: [{ name: 'slither', version: '0.11.0' }] }))
       .toEqual(['forge 1.0.0', 'Solidity compiler 0.8.30, optimizer on (200 runs), via_ir off, EVM version cancun', 'Slither 0.11.0'])
+    const settings = { solc: ['0.8.30'], optimizer: false, optimizerRuns: null, viaIr: false, evmVersion: 'osaka', hardfork: 'Amsterdam' }
+    expect(versions({ forge: '1.0.0', settings, others: [] })[1]).toContain('EVM version osaka, run under the rules of Amsterdam')
     expect(versions({ forge: null, settings: null, others: [] })).toEqual(['forge of unknown version', 'The compiler settings could not be read.'])
   })
 })

@@ -14,6 +14,7 @@ Every panel is one default-exported React component in `ui/src/panels/<Name>.tsx
 | `ui/src/plugins/registry.ts` | `candidates` and `decodeCallAt`: which ABI decodes, in which order, and whether the contract is known or guessed |
 | `ui/src/panels/report.ts` | `saveReport`: results as a new file in `reports/` |
 | `ui/src/lib/{evm,abi,storage,format,opcodes}.ts` | Assembler, disassembler, source maps, trace analysis, ABI parsing and decoding, slot maths, formatting |
+| `ui/src/lib/upgrades.ts` | What a network upgrade changes: limits, prices, dates, what Forge is told. `today()` has the rules of mainnet now, `holds(key, rules)` what is true under them. Never write a price or a limit into a panel |
 | `ui/src/lib/format.ts` | Numbers, amounts and times. Dates and times only through `clock`, `dateTime` or `wall`: the packaged browser engine has old time zone rules |
 | `ui/src/components/ui.tsx` | `useDialog` for anything that is a dialog without `Modal`, Button, Field, Input, Select, Tabs, Toolbar, Section, Empty, Stat, Badge, ErrorBox, KV, Hash, AddressName, CalledName, PluginMark, AccountSelect, Modal, Split, NeedsNode |
 | `ui/src/components/{charts,Graph,CallTree,Code,Markdown}.tsx` | LineChart, BarChart, Meter; auto-laid-out clickable graphs; call traces; read-only Solidity |
@@ -58,5 +59,7 @@ await withStudio(async ({ page, rpc, open, project, node, app, shot }) => {
 ```
 
 It fails on any browser console error. `window.studio` is the store module. The bridge binary must exist: `cargo build` in the repository root.
+
+With `HARDFORK=amsterdam`, every Anvil that the app starts has the rules of that upgrade. `node e2e/run.mjs observe@amsterdam` does the same for one suite, and the full run has some of both. `sinceGlamsterdam(rpc)` tells a test which figures to expect.
 
 The suites in `ui/e2e` work this way; add the new behaviour to the one that covers the panel, with expected values you worked out yourself rather than copied from the screen.

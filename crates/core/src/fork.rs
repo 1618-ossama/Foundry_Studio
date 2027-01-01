@@ -1,6 +1,59 @@
-//! Turns what anvil and forge print about a fork endpoint into something to act on.
+//! Which rules a fork runs under, and what anvil and forge print about its endpoint, turned into something to act on.
 
-use crate::StudioError;
+use crate::forge::TestOpts;
+use crate::{rpc, Result, Studio, StudioError};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::LazyLock;
+use std::time::Duration;
+
+/// An upgrade of the network, and when it begins on the chains where a release of Foundry in use may not know it.
+#[derive(Deserialize)]
+struct Upgrade {
+    id: String,
+    #[serde(default)]
+    since: HashMap<String, u64>,
+}
+/// Oldest first. The page reads the same file.
+static UPGRADES: LazyLock<Vec<Upgrade>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../../ui/src/lib/upgrades.json")).expect("the list of upgrades"));
+
+/// Where the rules that Anvil or Forge call `name` are in the list. Between two upgrades, only the number of blobs changes.
+fn place(name: &str) -> Option<usize> {
+    let name = name.to_lowercase();
+    let id = if name.starts_with("bpo") { "osaka" } else { &name };
+    UPGRADES.iter().position(|u| u.id == id)
+}
+/// Whether the rules `a` are older than `b`. Not of rules this app has never heard of: those are newer than it is.
+pub(crate) fn older(a: &str, b: &str) -> bool {
+    place(a).zip(place(b)).is_some_and(|(a, b)| a < b)
+}
+
+/// The rules of a block, or of the newest: what another Anvil runs, or the upgrade that had begun on that chain by then.
+pub(crate) fn rules_at(url: &str, block: Option<u64>) -> Option<String> {
+    let ask = |method: &str, params: Value| rpc::request(url, method, params, Duration::from_secs(5)).ok();
+    if let Some(name) = ask("anvil_nodeInfo", Value::Null).as_ref().and_then(|i| i["hardFork"].as_str()) {
+        return Some(name.to_lowercase());
+    }
+    let number = |v: &Value| u64::from_str_radix(v.as_str()?.strip_prefix("0x")?, 16).ok();
+    let chain = number(&ask("eth_chainId", Value::Null)?)?.to_string();
+    let dated = |u: &&Upgrade| u.since.contains_key(&chain);
+    UPGRADES.iter().find(dated)?; // nothing is known about other chains, so their blocks need not be asked for
+    let tag = block.map_or("latest".into(), |b| format!("{b:#x}"));
+    let time = number(&ask("eth_getBlockByNumber", json!([tag, false]))?["timestamp"])?;
+    UPGRADES.iter().filter(dated).rfind(|u| u.since[&chain] <= time).map(|u| u.id.clone())
+}
+
+impl Studio {
+    /// Whether tests on a fork run under older rules than its chain has: Forge goes by the settings, whatever it forks.
+    pub(crate) fn fork_rules(&self, p: TestOpts) -> Result<Value> {
+        let Some(url) = p.fork_url.as_deref().filter(|u| !u.is_empty()) else { return Ok(Value::Null) };
+        crate::anvil::check_url(url)?;
+        let (chain, run) = (rules_at(url, p.fork_block), p.rules(&self.known_config()));
+        Ok(chain.zip(run).filter(|(chain, run)| older(run, chain)).map_or(Value::Null, |(c, r)| json!({ "chain": c, "run": r })))
+    }
+}
 
 /// What is wrong with the endpoint, if the output says so. Order matters: an endpoint may refuse
 /// old state with a 403, and a timeout is also a failure to send.
@@ -48,6 +101,14 @@ pub(crate) fn explain(who: &str, error: StudioError) -> StudioError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rules_are_ordered_by_what_the_tools_call_them() {
+        assert!(older("Osaka", "amsterdam") && older("Bpo2", "amsterdam") && older("London", "Bpo1"));
+        assert!(!older("Amsterdam", "amsterdam") && !older("bpo1", "osaka"));
+        // An upgrade after this app was made is none of its business.
+        assert!(!older("Bogota", "amsterdam") && !older("osaka", "Bogota"));
+    }
 
     #[test]
     fn names_the_problem() {

@@ -4,6 +4,7 @@ import { call } from '../backend'
 import { Badge, Button, Empty, ErrorBox, Field, Hash, Input, Note, Section, Select, Stat, Stats, Toolbar } from '../components/ui'
 import { rpc } from '../lib/chain'
 import { dateTime, errText, eth, int, time, wad } from '../lib/format'
+import { CHOICES, holds, storing, upgrade, upgradeDate } from '../lib/upgrades'
 import { get, labelAddress, set, toast, useChainState, useStore } from '../store'
 import type { Hex, RpcBlock } from '../types'
 import {
@@ -38,8 +39,9 @@ function Configure() {
   const { config, errors } = toConfig(draft)
   const invalid = Object.keys(errors).length > 0
   const all = [...BUILT_IN, ...saved]
-  const field = (key: keyof Draft, label: string, placeholder: string, mono = false) => (
-    <Field label={label} error={errors[key]}>
+  const rules = upgrade(draft.hardfork)
+  const field = (key: keyof Draft, label: string, placeholder: string, mono = false, hint?: string) => (
+    <Field label={label} error={errors[key]} hint={hint}>
       <Input value={draft[key]} placeholder={placeholder} mono={mono} onValue={(v) => useNode.setState({ draft: { ...draft, [key]: v } })} />
     </Field>
   )
@@ -74,11 +76,11 @@ function Configure() {
           {field('accounts', 'Accounts', '10')}
           {field('balance', 'Balance each (ETH)', '10000')}
           {field('blockTime', 'Block time (s)', 'on every tx')}
-          {field('gasLimit', 'Block gas limit', '30000000')}
+          {field('gasLimit', 'Block gas limit', '30000000', false, rules && holds('state', rules) ? `The code of the largest contract takes ${int(storing(holds('code', rules)!, rules)[0])}` : undefined)}
           {field('baseFee', 'Base fee (gwei)', '1')}
-          <Field label="Hardfork">
+          <Field label="Hardfork" hint={rules?.since ? `On mainnet from ${upgradeDate(rules)}` : undefined}>
             <Select value={draft.hardfork} onValue={(v) => useNode.setState({ draft: { ...draft, hardfork: v } })}
-              options={[{ value: '', label: 'Latest' }, 'osaka', 'prague', 'cancun', 'shanghai', 'paris', 'london'].map((o) => (typeof o === 'string' ? { value: o, label: o } : o))} />
+              options={[{ value: '', label: draft.forkUrl.trim() ? 'As the forked chain has' : 'Anvil’s default' }, ...CHOICES]} />
           </Field>
         </div>
         {field('forkUrl', 'Fork from RPC URL', 'no fork', true)}

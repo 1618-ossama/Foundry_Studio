@@ -8,6 +8,7 @@ import { ensureNode } from '../lib/chain'
 import { assemble, disassemble } from '../lib/evm'
 import { errText, int } from '../lib/format'
 import { opClass } from '../lib/opcodes'
+import { holds } from '../lib/upgrades'
 import { debug, get, openPanel, openTx, set, toast, useStore } from '../store'
 import { asmLines, EXAMPLES } from './dbg-examples'
 import { explain } from './dbg-explain'
@@ -139,6 +140,7 @@ function useLines(run: Run, names: ReturnType<typeof useContracts>) {
 /** Is someone writing? Then the focus is theirs. */
 const typing = (e: Element | null) => !!e?.closest('input:not([type=range], [type=checkbox]), textarea, select, [contenteditable=true], .monaco-editor, .xterm')
 
+const NEW_ACCOUNT = holds('state')!.account
 const SPEEDS = [2, 10, 50, 500]
 const JUMPS = [
   { id: 'write', label: 'Storage write', test: (op: string) => op === 'SSTORE' || op === 'TSTORE' },
@@ -313,7 +315,7 @@ function Session({ run, error, loading, baseline, onRerun }: { run: Run; error?:
       {run.target.kind === 'test' && !!run.target.opts.plain && <span title="Gas and opcodes are not those of your settings"><Badge tone="warning">Without the optimizer</Badge></span>}
       {run.test && run.test.phases.length > 1 && <div className="dbg-phase"><Phases test={run.test} /></div>}
       {run.to && run.target.kind !== 'code' && !run.test && <span>to <Hash value={run.to} /></span>}
-      <span className="muted">{int(run.trace.gas)} gas · {int(run.steps.length)} steps</span>
+      <span className="muted">{int(run.trace.gas)} gas{run.forState > 0 && `, ${int(run.forState)} of it for new state`} · {int(run.steps.length)} steps</span>
       <Shown run={run} />
       {!run.trace.failed && run.trace.returnValue !== '0x' && run.to && <span className="muted ellipsis dbg-return" title={run.trace.returnValue}>returns {run.trace.returnValue.length <= 66 ? word(BigInt(run.trace.returnValue)) : `${(run.trace.returnValue.length - 2) / 2} bytes`}</span>}
       <span className="spacer" />
@@ -356,7 +358,7 @@ function Session({ run, error, loading, baseline, onRerun }: { run: Run; error?:
             {run.calleeHasCode
               ? 'The node returned no execution steps although the recipient has code. It was started without step tracing: restart Anvil from this app (or start it with --steps-tracing) and try again.'
               : run.to
-                ? `No opcodes ran: the recipient has no code, so this is a plain transfer (or a call to a precompile). The EVM only moved ${run.value} wei and charged ${int(run.trace.gas)} gas.`
+                ? `No opcodes ran: the recipient has no code, so this is a plain transfer (or a call to a precompile). The EVM only moved ${run.value} wei and charged ${int(run.trace.gas)} gas.${run.input === '0x' && run.trace.gas > NEW_ACCOUNT ? ` ${int(NEW_ACCOUNT)} of it pays for the account, which did not exist before.` : ''}`
                 : 'No opcodes ran: the init code is empty.'}
           </div>
           {form}
@@ -485,9 +487,9 @@ function Ops({ run, i, seek }: { run: Run; i: number; seek: (i: number) => void 
         className="grow" label="Executed instructions" count={run.steps.length} follow={i}
         row={(n) => {
           const s = run.steps[n]
-          const imm = s.op.startsWith('PUSH') && s.op !== 'PUSH0' ? immediate(run, n) : undefined
+          const imm = s.items ? s.items.join(' ') : s.op.startsWith('PUSH') && s.op !== 'PUSH0' ? immediate(run, n) : undefined
           return (
-            <button type="button" key={n} tabIndex={-1} className={cx('dbg-op', n === i && 'on', s.error && 'err', !!s.gap && 'after-gap')} style={{ height: ROW }} aria-current={n === i} onClick={() => seek(n)} title={`${s.gap ? `${int(s.gap)} steps are left out before this one. ` : ''}Step ${n + 1}, depth ${s.depth}${s.error ? `: ${s.error}` : ''}`}>
+            <button type="button" key={n} tabIndex={-1} className={cx('dbg-op', n === i && 'on', s.error && 'err', !!s.gap && 'after-gap')} style={{ height: ROW }} aria-current={n === i} onClick={() => seek(n)} title={`${s.gap ? `${int(s.gap)} steps are left out before this one. ` : ''}Step ${n + 1}, depth ${s.depth}${s.error ? `: ${s.error}` : ''}${s.stateGas ? `. ${int(s.stateGas)} of its gas is for new state` : ''}`}>
               <span className="dbg-pc">{s.pc}</span>
               <span className="ellipsis" style={{ paddingLeft: (s.depth - 1) * 12 }}>
                 <b className={`dbg-c-${opClass(s.op)}`}>{s.op}</b>{imm !== undefined && <em>{imm}</em>}

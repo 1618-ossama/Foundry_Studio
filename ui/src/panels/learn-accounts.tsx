@@ -169,7 +169,8 @@ async function operation(w: World, calls: Call[], paymaster: Hex = zeroAddress, 
   const op: Op = {
     account: w.account.address, nonce: await read<bigint>(w.entry, 'nonces', [w.account.address]),
     data: encodeFunctionData({ abi: w.account.contract.abi as Abi, functionName: 'run', args: [calls] }),
-    callGas: 150_000n, maxFee: E / 100n, paymaster, signature: '0x',
+    // Enough for a few new slots, also since Glamsterdam.
+    callGas: 600_000n, maxFee: E / 100n, paymaster, signature: '0x',
   }
   return { ...op, signature: await signer.sign({ hash: await read<Hex>(w.entry, 'hashOf', [op]) }) }
 }

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { Hex } from 'viem'
 import type { StructLog } from '../types'
 import { explain } from './dbg-explain'
-import { analyse, failureStep } from './dbg-trace'
+import { assemble } from '../lib/evm'
+import { analyse, failureStep, readItems, sample } from './dbg-trace'
 
 const ROOT: Hex = '0x00000000000000000000000000000000000000aa'
 const addr = (n: string): Hex => `0x${n.padStart(40, '0')}`
@@ -23,7 +24,7 @@ const trimmed = () => trace([
   ['SLOAD', 3, 900, 100, [1], { gap: 300, usedBefore: 4400 }],
   ['REVERT', 3, 800, 0, [4, 0]],
   ['REVERT', 2, 2700, 0, [4, 0], {}],
-  ['REVERT', 1, 6000, 0, [4, 0]],
+  ['REVERT', 1, 6600, 0, [4, 0]],
 ], '0xdeadbeef')
 
 describe('a trace with steps left out', () => {
@@ -72,6 +73,37 @@ describe('a trace with steps left out', () => {
 
   it('says where steps are missing, and what a kept call forwarded', () => {
     const { steps } = trimmed()
-    expect(explain(steps, 0, () => 'B')).toBe('40 steps before this one are left out. CALL calls B with 0 bytes of calldata, forwarding 5,000 gas')
+    expect(explain(steps, 0, () => 'B')).toBe('40 steps before this one are left out. CALL calls B with 0 bytes of calldata, forwarding 5,000 gas (100 gas)')
+  })
+})
+
+describe('since Glamsterdam', () => {
+  const says = (steps: Raw[], i = 0) => explain(trace(steps).steps, i, () => 'B')
+  it('says what of a price is for new state', () => {
+    const write = (gas: number, cost: number, state?: number): Raw[] => [['SSTORE', 1, 200_000, gas, [5, 1], state ? { stateGasCost: state } : {}], ['STOP', 1, 200_000 - cost, 0]]
+    expect(says(write(12_100, 110_020, 97_920))).toBe('SSTORE writes 5 to slot 0x1 (cold, a new slot: 110,020 gas, of which 97,920 for new state)')
+    expect(says(write(12_100, 12_100))).toBe('SSTORE writes 5 to slot 0x1 (cold, first change in this transaction: 12,100 gas)')
+    expect(says(write(22_100, 22_100))).toBe('SSTORE writes 5 to slot 0x1 (cold, zero to non-zero: 22,100 gas)')
+    expect(says(write(100, -97_820, -97_920))).toBe('SSTORE writes 5 to slot 0x1 (100 gas). The slot was new in this transaction, so the 97,920 gas for new state come back')
+  })
+
+  it('names the items of a deep instruction from the code', async () => {
+    const stack = Array.from({ length: 20 }, (_, n) => 20 - n)
+    const code = assemble('DUPN 17\nSWAPN 18\nEXCHANGE 1 19\nSTOP')
+    const run = trace([['DUPN', 1, 100, 3, stack], ['SWAPN', 1, 97, 3, stack], ['EXCHANGE', 1, 94, 3, stack], ['STOP', 1, 91, 0, stack]])
+    run.steps.forEach((s, n) => (s.pc = n * 2))
+    await readItems(run, () => code)
+    expect(run.steps.slice(0, 3).map((_, n) => explain(run.steps, n, () => ''))).toEqual([
+      'DUPN copies stack item 17 (17) to the top', 'SWAPN exchanges 1 on top with 19 at position 19', 'EXCHANGE exchanges 2 at position 2 with 20 at position 20',
+    ])
+  })
+
+  it('draws a total that falls', () => {
+    const used = Float64Array.from({ length: 10_000 }, (_, i) => i + (i === 5_001 ? 97_920 : 0))
+    const points = sample(used)
+    expect(points.length).toBeLessThanOrEqual(1502)
+    expect(points).toContainEqual([5_001, 102_921])
+    expect([points[0], points.at(-1)]).toEqual([[0, 0], [9_999, 9_999]])
+    expect(points.every(([x], n) => !n || x > points[n - 1][0])).toBe(true)
   })
 })

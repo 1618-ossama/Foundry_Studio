@@ -10,7 +10,7 @@ import { useRun } from './learn-common'
 import type { LabView } from './learn-labs'
 import { blockAt, GWEI, gwei, latestBlock, mine, nextFee, poolSize, requireIdleAutomine, setAutomine, signer, Verdict, wei, Wrap, type Block } from './learn-ethereum-parts'
 
-/** The largest gas limit one transaction may ask for since Osaka (EIP-7825) is 16,777,216. */
+/** What one transaction may spend on running code is at most 16,777,216 gas since Osaka (EIP-7825). */
 const CHUNK = 15_000_000n
 
 /**

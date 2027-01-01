@@ -13,3 +13,4 @@
 .gas-picks { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .gas-picks legend { color: var(--muted); font-size: 12px; padding: 0 0 4px; }
 .gas-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
+.gas-note { flex-basis: 100%; }

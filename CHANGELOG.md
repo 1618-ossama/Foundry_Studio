@@ -15,8 +15,22 @@ The app should never make you wait longer than Foundry does. Running all tests, 
 - After a build, only the contracts that have changed are read and drawn again. In the large project, the app's own process needs at most 160 MB instead of 650.
 - *Architecture* says that a test *creates* a contract, where it said that it only refers to it. It also connects contracts whose names begin with a small letter, and those imported under another name.
 
+### Glamsterdam
+
+The upgrade begins on Ethereum's main network on 26 January 2027, and has begun on Sepolia and Hoodi. It changes what nearly everything costs. You can see now what it does to your contracts, and the old rules stay at hand. The user guide has a page on [network upgrades](docs/guide.md#network-upgrades).
+
+- **Gas before and after.** *Gas → Compare* runs your tests with the same code under the rules of both sides of an upgrade, and lists what changes. `amsterdam` can also be chosen as *EVM version* in *Gas* and *Tests*. Compilers do not build for it yet, so your code runs as it is.
+- *Node* starts Anvil with the new rules, also from a preset whose blocks have room for the largest contract. A fork runs under the rules its chain has at that block, even if your release of Foundry does not know the date. *Tests* says so if tests ran under older rules than the chain they forked.
+- The debugger shows the gas for **new state**, which counts apart from now on: 97,920 for a storage slot, 183,600 for an account, and 1,530 for each byte of a contract's code. It also shows where such gas comes back, because what it paid for was undone.
+- The new instructions `SLOTNUM`, `DUPN`, `SWAPN` and `EXCHANGE` work in *Bytecode*, the debugger and the playground, where there is an example. The opcode reference shows the rules you choose, and what is new in them.
+- *Bytecode* and *Gas* know the new limits, 65,536 bytes for a contract and 131,072 for its init code. *Bytecode* also says what it costs to store a contract, before and after.
+- Each transfer of ETH to another account is an event now, and shown with its amount. *Blocks* shows the new access list, and says why a block can use less gas than its transactions pay for.
+- The experiments name the prices of both rules, and work under both.
+
 ### Right answers
 
+- **The steps in the debugger add up.** With what is paid before the first one, which is now stated, they give exactly the gas on the receipt. Before, a contract that creates another one paid 0 for it, and two things were left out: storing the code of a new contract, and the gas that a failed call burns. In tests, what Forge charges for a call as a transaction of its own now stands beside that call.
+- *Deploy* and *Send* leave room for gas only up to what a block holds. A contract that needs more than that is refused with the reason.
 - *Audit* keeps a decision with the code it was made about, and no longer with a line. Before, after an edit "not a flaw" could pass to another finding of the same kind in the file, and the audit could then say that nothing was left to decide. When the function around it has changed, the app asks again; *Still not a flaw* and *It still holds* confirm a decision for the code as it is now. **With 0.1.0 only the line was noted, so you are asked once about everything you have set aside or accepted.**
 - A test that passed says so if it tested nothing. Forge passes an invariant also if every one of its calls reverted. Such a test is now marked *Tested nothing* in *Tests*, *Seed sweep*, *Campaigns* and the editor, and counted on the dashboard and in saved results. If only some functions never succeeded, they are named.
 - *Medusa and Echidna* say so, too. Of Medusa's runs, the app shows the functions of which no call succeeded, and with what they reverted. Echidna does not report how calls ended, so there the app goes by the lines that ran, and says "probably".

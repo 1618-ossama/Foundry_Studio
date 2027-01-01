@@ -18,13 +18,9 @@ A decision in *Audit* belongs to code and no longer to a line, and a test that p
 
 The app takes hardly longer than Foundry itself, and the debugger opens at once on a test that has failed. A test compares both, so that it stays that way. The [changelog](../CHANGELOG.md) has the figures.
 
-### 3. Ready for Glamsterdam
+### 3. Ready for Glamsterdam: done
 
-- The new instructions (`SLOTNUM`, `DUPN`, `SWAPN`, `EXCHANGE`) in *Bytecode*, the debugger and the playground.
-- The new prices, and the second kind of gas, for new state. Today the debugger leaves that out: of a write that costs 108,020 gas it shows 10,100.
-- The new size limit for contracts, 65,536 bytes, and the upgrade in the lists of *Node* and *Gas*.
-- A fork of a block after the upgrade runs under its rules. Foundry 1.11 does not know the date yet.
-- What an upgrade changes stands in one place in the code, because the next one is planned for 2027, too.
+Everything works under the rules before and after the upgrade, and *Gas* shows what it means for your contracts. What an upgrade changes stands in one file, because the next one is planned for 2027, too. The [changelog](../CHANGELOG.md) has the details.
 
 ### 4. Room for the debugger
 

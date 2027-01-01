@@ -42,7 +42,7 @@ export interface Job { id: number; tool: string; args: string[]; /** Names of th
 export const isHelper = (j: Job) => isEarly(j) || (j.tool === 'forge' && /^(config --json$|test --list --json( |$))/.test(j.args.join(' ')))
 /** A debug run that nobody has asked for yet. How it ends is of no interest. */
 export const isEarly = (j: Job) => !!j.set?.includes('STUDIO_EARLY')
-export interface TestRun { at: number; label: string; opts: Record<string, unknown>; ms: number; result: Record<string, any>; /** By which the core finds the calls of its tests, as long as it is the last run. */ traces?: number }
+export interface TestRun { at: number; label: string; opts: Record<string, unknown>; ms: number; result: Record<string, any>; /** By which the core finds the calls of its tests, as long as it is the last run. */ traces?: number; /** It forked a chain whose rules are newer than those it ran under. */ rules?: { chain: string; run: string } }
 /** What the debugger shows: a mined transaction, a simulated call, bare bytecode, or a Forge test. */
 export type DebugTarget =
   /** `end`: of a trace too long to show whole, the end, which a failed one shows anyway. */

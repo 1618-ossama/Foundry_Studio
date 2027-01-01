@@ -131,10 +131,10 @@ const Limits = ({ info }: { info: NodeInfo }) => (
 
 interface Market { info: NodeInfo; used: bigint; excess: bigint; baseFee: bigint; next: bigint; predicted: bigint; price: bigint }
 
-const EACH = [1, 2, 3, 4, 5, 6].map((n) => ({ value: String(n), label: `${n} + ${n} = ${2 * n} blobs` }))
+const EACH = [1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: `${n} + ${n} + ${n} = ${3 * n} blobs` }))
 
 const MarketView: LabView = ({ values, onResult }) => {
-  const [each, setEach] = useState(values.each ?? '6')
+  const [each, setEach] = useState(values.each ?? '5')
   const [out, setOut] = useState<Market>()
   const { busy, run, box } = useRun()
   const go = () => run(async () => {
@@ -146,7 +146,7 @@ const MarketView: LabView = ({ values, onResult }) => {
     const filler = 'x'.repeat((Number(each) - 1) * 4096 * 31 + 1000)
     try {
       await setAutomine(false)
-      for (const i of [0, 1]) await sendBlob(filler, signer(i), signer(2), false)
+      for (const i of [0, 1, 2]) await sendBlob(filler, signer(i), signer(3), false)
       await mine()
     } finally {
       await setAutomine(true)
@@ -163,8 +163,8 @@ const MarketView: LabView = ({ values, onResult }) => {
   return (
     <div className="stack">
       <div className="row end">
-        <Field label="Two blob transactions in one block"><Select value={each} onValue={setEach} options={EACH} /></Field>
-        <Button kind="primary" icon="play" disabled={busy} onClick={go}>{busy ? 'Sending…' : 'Send both and mine'}</Button>
+        <Field label="Three blob transactions in one block"><Select value={each} onValue={setEach} options={EACH} /></Field>
+        <Button kind="primary" icon="play" disabled={busy} onClick={go}>{busy ? 'Sending…' : 'Send them and mine'}</Button>
       </div>
       {box}
       {out && (

@@ -3,16 +3,16 @@ import { call } from '../backend'
 import { BarChart, Meter, SERIES } from '../components/charts'
 import { Badge, Button, Check, Empty, ErrorBox, Field, Input, Note, Section, Select, Stat, Stats, Tabs } from '../components/ui'
 import { dateTime, errText, int } from '../lib/format'
+import { ahead, CHOICES, forgeRules, today, upgrade, UPGRADES } from '../lib/upgrades'
 import { openPanel, toast, useStore } from '../store'
 import {
-  CODE_LIMIT, compare, contractName, defaultSelection, describeConditions, percent, related, oldStoreKey, otherForge, sharedFunctions, storeKey,
+  codeLimit, compare, contractName, defaultSelection, describeConditions, percent, related, roughly, oldStoreKey, otherForge, sharedFunctions, storeKey,
   type Baseline, type Conditions, type GasContract, type Measurement, type Metric,
 } from './gas-model'
 import './Gas.css'
 
 type Tab = 'overview' | 'implementations' | 'compare'
 const METRICS: Metric[] = ['mean', 'median', 'min', 'max']
-const EVM_VERSIONS = ['', 'paris', 'shanghai', 'cancun', 'prague', 'osaka']
 
 const measure = async (conditions: Conditions): Promise<Measurement> => {
   const data = await call<GasContract[]>('forge.gas', conditions)
@@ -41,7 +41,7 @@ function GasView({ name }: { name: string }) {
 
   const conditions = (): Conditions => {
     if (runs.trim() && !/^\d{1,9}$/.test(runs.trim())) throw new Error('Optimizer runs must be a whole number, or empty to use the project setting.')
-    return { optimizerRuns: runs.trim() ? Number(runs) : undefined, viaIr: viaIr || undefined, evmVersion: evm || undefined, matchContract: filter.trim() || undefined }
+    return { optimizerRuns: runs.trim() ? Number(runs) : undefined, viaIr: viaIr || undefined, ...(evm && forgeRules(evm)), matchContract: filter.trim() || undefined }
   }
   const run = async (f: () => Promise<void>) => {
     setBusy(true)
@@ -60,9 +60,10 @@ function GasView({ name }: { name: string }) {
       <div className="gas-conditions">
         <Button kind="primary" icon="play" disabled={busy} onClick={() => run(async () => setResult(await measure(conditions())))}>Measure gas</Button>
         <Field label="Optimizer runs"><Input value={runs} onValue={setRuns} placeholder="project" inputMode="numeric" /></Field>
-        <Field label="EVM version"><Select value={evm} onValue={setEvm} options={EVM_VERSIONS.map((v) => ({ value: v, label: v || 'project' }))} /></Field>
+        <Field label="EVM version"><Select value={evm} onValue={setEvm} options={[{ value: '', label: 'project' }, ...CHOICES]} /></Field>
         <Field label="Test contract filter"><Input value={filter} onValue={setFilter} placeholder="all tests" /></Field>
         <Check checked={viaIr} onValue={setViaIr}>via-IR</Check>
+        {upgrade(evm)?.experimental && <p className="muted gas-note">Compilers do not build for {evm} yet: your code runs as it is, under its rules.</p>}
       </div>
       <Tabs value={tab} onValue={setTab} tabs={[{ id: 'overview', label: 'Overview' }, { id: 'implementations', label: 'Implementations' }, { id: 'compare', label: 'Compare' }]} />
       <div className="grow pad">
@@ -76,8 +77,9 @@ function GasView({ name }: { name: string }) {
             <label className="row"><span className="muted">Metric</span><select className="input gas-metric" value={metric} onChange={(e) => setMetric(e.target.value as Metric)}>{METRICS.map((m) => <option key={m}>{m}</option>)}</select></label>
           </div>
         )}
+        {result && result.data.length > 0 && tab !== 'compare' && roughly(result) && <Note tone="warning">{roughly(result)}</Note>}
         {result && !result.data.length && <Empty title="No gas data"><p>No tests matched, or none of them call a project contract.</p></Empty>}
-        {result && result.data.length > 0 && tab === 'overview' && <Overview data={result.data} metric={metric} />}
+        {result && result.data.length > 0 && tab === 'overview' && <Overview data={result.data} metric={metric} limit={codeLimit(result.conditions)} />}
         {result && result.data.length > 0 && tab === 'implementations' && <Implementations data={result.data} metric={metric} />}
         {/* Kept mounted so a comparison survives a tab switch. */}
         <div className={tab === 'compare' ? 'stack' : 'gas-off'}>
@@ -91,19 +93,19 @@ function GasView({ name }: { name: string }) {
 type Column = 'name' | 'calls' | Metric
 const COLUMNS: Column[] = ['name', 'calls', 'min', 'mean', 'median', 'max']
 
-function Overview({ data, metric }: { data: GasContract[]; metric: Metric }) {
+function Overview({ data, metric, limit }: { data: GasContract[]; metric: Metric; limit: number }) {
   const [chosen, setChosen] = useState('')
   const [sort, setSort] = useState<{ by: Column; down: boolean }>({ by: 'mean', down: true })
   const c = data.find((x) => x.contract === chosen) ?? data[0]
   const rows = Object.entries(c.functions).map(([fn, g]) => ({ name: fn, ...g }))
   const sorted = [...rows].sort((a, b) => (sort.by === 'name' ? a.name.localeCompare(b.name) : a[sort.by] - b[sort.by]) * (sort.down ? -1 : 1))
-  const share = c.deployment.size / CODE_LIMIT
+  const share = c.deployment.size / limit
   return (
     <>
       <Field label="Contract"><Select value={c.contract} onValue={setChosen} options={data.map((x) => ({ value: x.contract, label: `${contractName(x.contract)} — ${x.contract.split(':')[0]}` }))} /></Field>
       <Stats>
         <Stat label="Deployment gas" value={int(c.deployment.gas)} />
-        <Stat label="Deployed size" value={`${int(c.deployment.size)} B`} sub={`${(share * 100).toFixed(1)}% of the ${int(CODE_LIMIT)} B limit`} />
+        <Stat label="Deployed size" value={`${int(c.deployment.size)} B`} sub={`${(share * 100).toFixed(1)}% of the ${int(limit)} B limit`} />
       </Stats>
       <div className="stack gas-limit">
         <Meter value={share} label="Deployed size against the contract size limit" tone={share > 1 ? 'critical' : share > 0.9 ? 'warning' : undefined} />
@@ -219,6 +221,10 @@ function Compare({ project, current, metric, busy, run, conditions }: {
   const [a, setA] = useState('1')
   const [b, setB] = useState('10000')
   const [pair, setPair] = useState<[Measurement, Measurement]>()
+  const coming = ahead() ?? today(), previous = UPGRADES[UPGRADES.indexOf(coming) - 1]
+  const [from, setFrom] = useState(previous.id)
+  const [to, setTo] = useState(coming.id)
+  const [upgraded, setUpgraded] = useState<[Measurement, Measurement]>()
   const key = storeKey(project)
 
   useEffect(() => {
@@ -245,6 +251,12 @@ function Compare({ project, current, metric, busy, run, conditions }: {
     const first = await measure({ ...conditions(), optimizerRuns: Number(a) })
     setPair([first, await measure({ ...conditions(), optimizerRuns: Number(b) })])
   })
+  // The same code on both sides, so that nothing but the rules is different.
+  const across = () => run(async () => {
+    const { evmVersion: _, ...rest } = conditions()
+    const first = await measure({ ...rest, hardfork: from })
+    setUpgraded([first, await measure({ ...rest, hardfork: to })])
+  })
 
   return (
     <>
@@ -266,6 +278,18 @@ function Compare({ project, current, metric, busy, run, conditions }: {
             {current && <Deltas before={base} after={current} metric={metric} labels={[base.name, 'current']} />}
           </>
         )}
+      </Section>
+      <Section title="Before and after an upgrade">
+        <div className="row end gas-pair">
+          <Field label="Rules before"><Select value={from} onValue={setFrom} options={CHOICES} /></Field>
+          <Field label="Rules after"><Select value={to} onValue={setTo} options={CHOICES} /></Field>
+          <Button icon="swap" disabled={busy || from === to} onClick={across}>Run under both and compare</Button>
+        </div>
+        <p className="muted">Runs the same code under the rules of both. Conditions above apply, but for the EVM version.</p>
+        {upgraded && <>
+          {roughly(upgraded[1]) && <Note tone="warning">{roughly(upgraded[1])}</Note>}
+          <Deltas before={upgraded[0]} after={upgraded[1]} metric={metric} labels={[upgraded[0].conditions.hardfork!, upgraded[1].conditions.hardfork!]} />
+        </>}
       </Section>
       <Section title="Between two optimizer settings">
         <div className="row end gas-pair">

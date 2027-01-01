@@ -107,7 +107,7 @@ The calculation uses whole numbers and rounds down, and a rise is at least 1 wei
 
 The price paid is the base fee plus the tip, but never more than the max fee. The part that is the base fee is **burned**: it is taken from the sender and given to nobody. Only the tip reaches the producer.
 
-A plain transfer uses 21,000 gas. Send one with a tip of 2 gwei and follow the money. 1 gwei is 1,000,000,000 wei.`,
+A plain transfer to an account that exists uses 21,000 gas. Send one with a tip of 2 gwei and follow the money. 1 gwei is 1,000,000,000 wei.`,
         widget: w('split'),
         check: { question: 'How many wei does the block producer receive for this transfer?', key: 'producer' },
       },
@@ -141,11 +141,11 @@ Send a small batch and look at what arrives. You pay for the whole blob, however
         title: 'A second fee market',
         text: `Blob gas has its own base fee. It depends on the **excess blob gas**: a running total of what blocks used above a target. The limits are set by the hardfork; the node reports them below the result.
 
-In the plain rule of EIP-4844, the next excess is the old excess, plus the blob gas used, minus the target, and never below zero. Since the Osaka hardfork (EIP-7918), when blob gas is very cheap compared with ordinary gas, part of the used amount is added instead. With the limits of BPO1, the hardfork this Anvil uses by default (target 10, maximum 15), that part is one third.
+In the plain rule of EIP-4844, the next excess is the old excess, plus the blob gas used, minus the target, and never below zero. Since the Osaka hardfork (EIP-7918), when blob gas is very cheap compared with ordinary gas, part of the used amount is added instead. With the limits this Anvil uses by default (target 10, maximum 15), that part is one third, and so it is with those of Glamsterdam (14 and 21).
 
-Put 12 blobs into one block. The excess starts at 0.`,
+Put 15 blobs into one block. The excess starts at 0.`,
         widget: w('blobfee'),
-        check: { question: 'How much excess blob gas does the next block record, after 12 blobs from an excess of 0?', key: 'excess', hint: 'Blob gas is very cheap here. Think of a third of 12 blobs.' },
+        check: { question: 'How much excess blob gas does the next block record, after 15 blobs from an excess of 0?', key: 'excess', hint: 'Blob gas is very cheap here. Think of a third of 15 blobs.' },
       },
       {
         title: 'The price is exponential',
@@ -155,7 +155,7 @@ Nodes must agree to the last wei, so no floating point is used. EIP-4844 defines
 
 On a test chain the price stays at its lowest value, because it takes many full blocks to move it. Calculate what it would be at a larger excess. e is about 2.718.`,
         widget: w('blobprice'),
-        check: { question: 'What is the blob base fee in wei at an excess of 10,000,000?', key: 'price', hint: 'With BPO1 the update fraction is about 8.35 million. The result is rounded down.' },
+        check: { question: 'What is the blob base fee in wei at an excess of 10,000,000?', key: 'price', hint: 'The update fraction is about 8.35 million by default, and 11.68 million under the rules of Glamsterdam. The result is rounded down.' },
       },
     ],
   },

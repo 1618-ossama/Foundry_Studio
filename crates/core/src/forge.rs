@@ -38,9 +38,11 @@ pub struct TestOpts {
     pub(crate) fuzz_seed: Option<String>,
     invariant_runs: Option<u32>,
     invariant_depth: Option<u32>,
-    fork_url: Option<String>,
-    fork_block: Option<u64>,
+    pub(crate) fork_url: Option<String>,
+    pub(crate) fork_block: Option<u64>,
     evm_version: Option<String>,
+    /// The rules to run under, where the code is to stay as the project builds it.
+    hardfork: Option<String>,
     optimizer_runs: Option<u32>,
     via_ir: bool,
     /// Without the optimizer, whatever the settings say. Only then does every variable have its value at every line.
@@ -61,6 +63,7 @@ impl TestOpts {
         opt("--fuzz-runs", self.fuzz_runs.map(|v| v.to_string()));
         opt("--fuzz-seed", self.fuzz_seed.clone());
         opt("--evm-version", self.evm_version.clone());
+        opt("--hardfork", self.hardfork.clone());
         if let Some(u) = self.fork_url.as_ref().filter(|u| !u.is_empty()) {
             crate::anvil::check_url(u)?; // it goes through `env`, as it often holds a key
         }
@@ -76,6 +79,16 @@ impl TestOpts {
             a.push("--via-ir".into());
         }
         Ok(a)
+    }
+
+    /// The rules it runs under, as Forge picks them: what is said of them goes before what the code is compiled for.
+    pub(crate) fn rules(&self, config: &Value) -> Option<String> {
+        let said = |o: &Option<String>| o.clone().filter(|v| !v.is_empty());
+        let set = |key: &str| config[key].as_str().map(String::from);
+        let name =
+            said(&self.hardfork).or_else(|| set("hardfork")).or_else(|| said(&self.evm_version)).or_else(|| set("evm_version"));
+        // It may name the network before it.
+        name.map(|n| n.rsplit(':').next().unwrap_or_default().to_lowercase())
     }
 
     /// What the compiler is told beyond the project's settings, if anything.

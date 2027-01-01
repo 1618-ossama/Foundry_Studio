@@ -13,7 +13,7 @@ vi.mock('../backend', () => ({
     return a
   },
 }))
-const { doubtAbout, partsOf, placeOf, runTool, simulate, traceCall } = await import('./chain')
+const { doubtAbout, partsOf, placeOf, runTool, send, simulate, traceCall } = await import('./chain')
 const { get } = await import('../store')
 
 const base = { hash: '0x01', from: '0xaa', to: '0xbb', input: '0x12', value: '0x0', gas: '0x5208', nonce: '0x0', blockNumber: '0x7', transactionIndex: '0x2', type: '0x2' } as unknown as RpcTx
@@ -51,10 +51,33 @@ test('a node that cannot repeat the original is noticed', async () => {
 })
 
 const step = (op: string, depth: number, gas: number, gasCost: number) => ({ pc: 0, op, depth, gas, gasCost, stack: [] })
+test('a transaction asks for more gas than it needs, but not for more than a block holds', async () => {
+  const sent = async (need: number | Error, to?: Hex) => {
+    answers.asked = []
+    answers.of = {
+      eth_estimateGas: need instanceof Error ? need : `0x${need.toString(16)}`, eth_getBlockByNumber: { gasLimit: '0x1c9c380' },
+      eth_sendTransaction: '0x01', eth_getTransactionReceipt: { status: '0x1' },
+    }
+    await send({ from: '0xaa', to })
+    return Number(answers.asked.find((a) => a.method === 'eth_sendTransaction')!.params[0].gas)
+  }
+  expect([await sent(40_000), await sent(25_000_000), await sent(30_000_000)]).toEqual([60_000, 30_000_000, 30_000_000])
+  const tooMuch = new Error('Out of gas: gas required exceeds allowance: 30000000')
+  await expect(sent(tooMuch)).rejects.toThrow("This needs more than the 30,000,000 gas of a whole block of this node. Since Glamsterdam, each byte of a contract's code takes 1,530 gas. Start one")
+  await expect(sent(tooMuch, '0xbb')).rejects.toThrow('of this node. Start one with a higher block gas limit')
+  await expect(sent(new Error('execution reverted'))).rejects.toThrow('execution reverted')
+})
+
 test('how much of a run is recorded is told by gas', () => {
   const logs = [step('PUSH1', 1, 1000, 10), step('CALL', 1, 990, 700), step('ADD', 2, 600, 100), step('ADD', 2, 500, 90)]
   expect(partsOf({ gas: 3000, failed: true, returnValue: '0x', structLogs: logs })).toBe(10)
   expect(partsOf({ gas: 5, failed: true, returnValue: '0x', structLogs: [] })).toBe(Infinity)
+})
+
+test('an instruction that the rules do not have is named all the same', async () => {
+  const failed = (op: string, error: string) => ({ ...step(op, 1, 100, 0), error })
+  answers.of = { debug_traceCall: { gas: 100, failed: true, returnValue: '0x', structLogs: [failed('opcode 0x4b not defined', 'Some(NotActivated)'), failed('opcode 0xc not defined', 'Some(OpcodeNotFound)')] } }
+  expect((await traceCall({ from: '0xaa' })).structLogs.map((l) => [l.op, l.error])).toEqual([['SLOTNUM', 'not activated'], ['UNKNOWN(0x0c)', 'opcode not found']])
 })
 
 test('the end is asked for only where the node can be expected to give it', async () => {

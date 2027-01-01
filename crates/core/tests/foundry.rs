@@ -476,6 +476,23 @@ fn debugs_a_failing_test() {
     assert!(left().is_empty(), "what was compiled for the debugger goes with the project");
 }
 
+/// Compilers do not build for an upgrade before it comes, but what they built can run under its rules.
+#[test]
+fn the_same_code_runs_under_other_rules() {
+    let (s, _, dir) = studio();
+    open(&s, &dir, "starter");
+    let debug = |rules: &str| {
+        let p = json!({ "matchContract": "^VaultTest$", "matchTest": r"^test_DepositUpdatesBalance\(", "hardfork": rules });
+        s.call("forge.debug", p).unwrap()
+    };
+    let (old, new) = (debug("osaka"), debug("amsterdam"));
+    assert_eq!((&old["rules"], &new["rules"]), (&json!("osaka"), &json!("amsterdam")));
+    assert_eq!(old["artifacts"], new["artifacts"]);
+    // The first deposit fills two slots, each for 97,920 gas more.
+    let gas = |d: &Value| d["trace"]["gas"].as_u64().unwrap();
+    assert!(gas(&new) > gas(&old) + 150_000, "{} and {}", gas(&old), gas(&new));
+}
+
 #[test]
 fn debugging_a_long_test_keeps_its_end() {
     let (s, _, dir) = studio();
@@ -1453,6 +1470,7 @@ fn no_run_gives_the_next_build_work() {
         ("forge.debug", with("plain", json!(true))),
         ("vars.start", with("id", json!(1))),
         ("forge.gas", json!({})),
+        ("forge.gas", json!({ "hardfork": "amsterdam" })),
         ("forge.gas", json!({ "viaIr": true })),
         ("forge.coverage", json!({})),
     ]);

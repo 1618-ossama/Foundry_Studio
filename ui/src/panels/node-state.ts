@@ -2,6 +2,7 @@
 import { create } from 'zustand'
 import { call } from '../backend'
 import { rpc } from '../lib/chain'
+import { upgrade } from '../lib/upgrades'
 import { get, set, toast, useStore } from '../store'
 import type { Hex } from '../types'
 
@@ -41,6 +42,8 @@ export const BUILT_IN: { name: string; draft: Partial<Draft> }[] = [
   { name: 'Mainnet pace (12 s blocks)', draft: { blockTime: '12' } },
   { name: 'Small blocks (2M gas limit)', draft: { gasLimit: '2000000', blockTime: '4' } },
   { name: 'Free gas (zero base fee)', draft: { baseFee: '0' } },
+  // Its largest contract takes 100 million gas for the code alone.
+  { name: `${upgrade('amsterdam')!.name} (new rules, blocks of 200M gas)`, draft: { hardfork: 'amsterdam', gasLimit: '200000000' } },
 ]
 
 export interface Snapshot { id: Hex; name: string; block: number }

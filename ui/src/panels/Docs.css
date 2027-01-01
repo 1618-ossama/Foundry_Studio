@@ -12,6 +12,7 @@
 .docs-body .md table { display: block; overflow-x: auto; }
 .docs-ops { margin-top: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; container-type: inline-size; }
 .docs-ops .table th { top: -14px; }
+.docs-more { display: block; }
 @container (max-width: 560px) {
   .docs-ops thead { display: none; }
   .docs-ops tr { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 5px 0; border-bottom: 1px solid var(--line); }

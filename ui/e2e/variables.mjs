@@ -98,6 +98,8 @@ async function ofTests(studio) {
 
   // What has changed is marked, and only that.
   await to('sum += p.x + i')
+  // There has to be something to compare with.
+  await until(async () => /^\d+/.test(await value('sum')), 'the values of this line')
   await page.keyboard.press('F10')
   await until(async () => (await vars.locator('tr.changed b').allInnerTexts()).join() !== '', 'a mark')
   const marked = await vars.locator('tr.changed b').allInnerTexts()

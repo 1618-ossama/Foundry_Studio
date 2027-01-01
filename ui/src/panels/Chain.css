@@ -20,6 +20,7 @@
 .chain-detail { --col: 340px; }
 .chain-detail .kv > div { grid-template-columns: 92px minmax(0, 1fr); }
 .chain-parent { gap: 4px; }
+.chain-gas-note { display: block; }
 .chain-scroll { overflow-x: auto; min-width: 0; }
 .chain-scroll .table th { position: static; }
 @keyframes chain-enter { from { opacity: 0; transform: translateX(14px); } }

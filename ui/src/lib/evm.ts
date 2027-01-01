@@ -1,8 +1,9 @@
 import type { Hex } from 'viem'
 import type { Contract, StructLog, Trace } from '../types'
-import { BY_NAME, OPCODES, type OpInfo } from './opcodes'
+import { BY_NAME, deepByte, deepItems, OPCODES, type OpInfo } from './opcodes'
+import { holds, storing, UPGRADES, type Upgrade } from './upgrades'
 
-export interface Instruction { pc: number; op: string; info?: OpInfo; data?: Hex; index: number }
+export interface Instruction { pc: number; op: string; info?: OpInfo; data?: Hex; index: number; /** Which items of the stack DUPN, SWAPN or EXCHANGE means. */ items?: number[] }
 
 const bytesOf = (hex: string) => hex.replace(/^0x/, '')
 
@@ -12,10 +13,12 @@ export function disassemble(code: string): Instruction[] {
   for (let pc = 0; pc * 2 < h.length; ) {
     const byte = parseInt(h.substr(pc * 2, 2), 16)
     const info = OPCODES.get(byte)
-    const push = info?.push ?? 0
-    const data = push ? (`0x${h.substr(pc * 2 + 2, push * 2)}` as Hex) : undefined
-    out.push({ pc, op: info?.name ?? `UNKNOWN(0x${h.substr(pc * 2, 2)})`, info, data, index: out.length })
-    pc += 1 + push
+    // Past the end of the code are zeros.
+    const items = info?.deep && deepItems(parseInt(h.substr(pc * 2 + 2, 2) || '00', 16), info.deep)
+    const operand = info?.push || (items ? 1 : 0)
+    const data = operand ? (`0x${h.substr(pc * 2 + 2, operand * 2)}` as Hex) : undefined
+    out.push(info?.deep && !items ? { pc, op: `INVALID_${info.name}`, index: out.length } : { pc, op: info?.name ?? `UNKNOWN(0x${h.substr(pc * 2, 2)})`, info, data, index: out.length, items })
+    pc += 1 + operand
   }
   return out
 }
@@ -58,6 +61,11 @@ export function assemble(src: string): Hex {
     }
     const info = BY_NAME.get(name) ?? fail(line, `unknown opcode "${t}"`)
     bytes.push(info.code.toString(16).padStart(2, '0'))
+    if (info.deep) {
+      const items = Array.from({ length: info.deep }, () => Number(BigInt(`0x${literal(tokens[++i]?.t ?? '', line)}`)))
+      const byte = deepByte(items) ?? fail(line, info.deep === 1 ? `${name} takes a number from 17 to 235` : 'EXCHANGE takes two numbers, the smaller one first, that add up to 30 at most')
+      bytes.push(byte.toString(16).padStart(2, '0'))
+    }
     if (info.push) {
       const v = literal(tokens[++i]?.t ?? '', line)
       if (v.length > info.push * 2) fail(line, `value does not fit in ${name}`)
@@ -123,48 +131,164 @@ export interface Step extends StructLog {
   /** Account whose code runs, and whose storage is used (they differ under DELEGATECALL). */
   codeAddress: Hex | null
   storageAddress: Hex | null
-  /** Gas attributable to this step, excluding what a callee spent. */
+  /** Gas this step cost, without what a callee spent. Below zero where gas for new state comes back. */
   selfGas: number
+  /** The part of it that is for new state: storage slots, accounts, and the code of contracts. */
+  stateGas: number
+  /** Gas used up to here, this step included, without what a transaction pays before its first step. */
+  used: number
+  /** Forge runs a call that a test makes as a transaction of its own, whose base cost is then in `selfGas`. */
+  asTx?: boolean
+  /** Which items of the stack DUPN, SWAPN or EXCHANGE means. */
+  items?: number[]
 }
 
 /** Forge's cheatcode account. A contract it deploys for `new X()` in a test runs two levels down. */
 export const VM = '0x7109709ecfa91a80626ff3989d68f67f5b1dd12d'
 const toAddress = (word: Hex): Hex => `0x${word.slice(2).padStart(40, '0').slice(-40)}`.toLowerCase() as Hex
 
-/** Adds call-context and self-gas to raw structLogs. `to` is null for a creation. */
-export function analyzeTrace(trace: Trace, to: Hex | null): Step[] {
-  type Ctx = { code: Hex | null; storage: Hex | null }
-  const root: Ctx = { code: to && (to.toLowerCase() as Hex), storage: to && (to.toLowerCase() as Hex) }
-  const stack: Ctx[] = [root]
-  const logs = trace.structLogs
-  return logs.map((l, index) => {
-    const prev = logs[index - 1]
-    if (prev && l.depth > prev.depth) {
-      const cur = stack[stack.length - 1]
-      const target = prev.stack.length > 1 ? toAddress(prev.stack[prev.stack.length - 2]) : null
-      const creates = prev.op.startsWith('CREATE') || (prev.op === 'CALL' && target === VM)
-      const next: Ctx = creates ? { code: null, storage: null }
-        : prev.op === 'DELEGATECALL' || prev.op === 'CALLCODE' ? { code: target, storage: cur.storage }
-        : { code: target, storage: target }
-      // One entry per level, so that the way back pops as many as were pushed.
-      for (let d = prev.depth; d < l.depth; d++) stack.push(next)
-    } else if (prev) for (let d = prev.depth; d > l.depth; d--) stack.length > 1 && stack.pop()
-    const ctx = stack[stack.length - 1]
-    const next = logs[index + 1]
-    let selfGas = l.gasCost
-    if (l.entered !== undefined) {
-      // The callee's first step may be among those left out.
-      selfGas = Math.max(0, l.gasCost - l.entered)
-    } else if (next && next.depth > l.depth) {
-      // A call's reported cost includes the gas forwarded to the callee.
-      const entered = next.gas
-      selfGas = Math.max(0, l.gasCost - entered)
-    } else if (next && next.depth === l.depth && /CALL|^CREATE/.test(l.op) && !l.op.startsWith('CALLDATA') && l.op !== 'CALLER' && l.op !== 'CALLVALUE') {
-      // No frame was entered (EOA or precompile): the forwarded gas came straight back.
-      selfGas = Math.max(0, l.gas - next.gas)
+/** What is left before a step: the gas of its frame, and what the transaction has apart for new state. */
+export const gasLeft = (l: StructLog) => l.gas + (l.stateGasReservoir ?? 0)
+const ENDS = /^(STOP|RETURN|REVERT|INVALID|SELFDESTRUCT)$/
+const MAKES = /^(CALL|CREATE2?)$/
+/** A failure that takes the rest of the gas, as all but a REVERT do. */
+const burns = (l: StructLog) => !!l.error && !/^revert$/i.test(l.error)
+/** The size a RETURN gives, which for a creation is that of the code. */
+const returned = (l: StructLog) => (l.op === 'RETURN' ? Number(BigInt(l.stack[l.stack.length - 2] ?? 0)) : 0)
+
+interface Open {
+  code: Hex | null
+  storage: Hex | null
+  /** It is a constructor. */
+  creates: boolean
+  /** The step that entered it; what the caller has left meanwhile. */
+  call: number
+  kept: number
+  /** What it and its callees paid for new state. That comes back if it fails. */
+  state: number
+}
+export interface Origin {
+  /** What was paid before the first step, if known. */
+  before?: number
+  /** Forge recorded the steps of a test, under these rules. */
+  forge?: { rules?: Upgrade }
+}
+
+/**
+ * Adds to raw structLogs whose code runs and what each step cost. `to` is null for a creation.
+ *
+ * The costs come from the gas that is left, as the recorded ones leave out what the end of a call costs: storing the
+ * code of a new contract, the gas that a failure burns and, since Glamsterdam, the return of what was paid for state
+ * that is undone. Forge also loses count in a frame that has paid for new state: it then records 0, or too little.
+ */
+export function analyzeTrace(trace: Trace, to: Hex | null, { before, forge }: Origin = {}): Step[] {
+  const price = holds('state')!
+  const logs = trace.structLogs, steps: Step[] = []
+  const self = to && (to.toLowerCase() as Hex)
+  const open: Open[] = [{ code: self, storage: self, creates: !to, call: -1, kept: 0, state: 0 }]
+  const deposit = (size: number, now: boolean) => storing(size, now ? UPGRADES.at(-1)! : UPGRADES[0])
+  const apartNow = !!forge?.rules && !!holds('state', forge.rules)
+
+  const enter = (s: Step, next: StructLog) => {
+    const cur = open[open.length - 1]
+    const target = s.stack.length > 1 ? toAddress(s.stack[s.stack.length - 2]) : null
+    const creates = s.op.startsWith('CREATE') || (s.op === 'CALL' && target === VM)
+    // The callee's first step may be among those left out.
+    const entered = s.entered ?? next.gas, apart = (s.entered === undefined ? next.stateGasReservoir : s.apart) ?? 0
+    const rest = s.gas - s.gasCost
+    // What a call hands on is in its recorded cost. For a creation only Forge adds it.
+    if (!s.op.startsWith('CREATE') || rest < entered) {
+      s.selfGas = Math.max(0, s.gasCost - entered)
+      s.stateGas = creates && (!forge || apartNow) && s.selfGas > price.account / 2 ? price.account : 0
+    } else {
+      // All but a 64th of what was left after paying for the account was handed on.
+      const paid = rest - entered - Math.floor(entered / 63) + (s.stateGasReservoir ?? 0) - apart
+      s.stateGas = paid > price.account / 2 ? price.account : 0
+      s.selfGas = s.gasCost + s.stateGas
     }
-    return { ...l, index, codeAddress: ctx.code, storageAddress: ctx.storage, selfGas }
-  })
+    const frame = { creates, call: s.index, state: 0, ...(creates ? { code: null, storage: null } : { code: target, storage: s.op === 'DELEGATECALL' || s.op === 'CALLCODE' ? cur.storage : target }) }
+    // One entry per level, so that the way back pops as many as were pushed.
+    for (let d = s.depth; d < next.depth; d++) open.push({ ...frame, kept: d === s.depth ? s.kept ?? gasLeft(s) - s.selfGas - entered - apart : 0 })
+  }
+
+  const leave = (s: Step, next: StructLog) => {
+    let kept = 0, state = 0, frame: Open | undefined
+    for (let d = s.depth; d > next.depth && open.length > 1; d--) {
+      frame = open.pop()!
+      kept += frame.kept
+      state += frame.state
+    }
+    if (!frame) return
+    const caller = open[open.length - 1], call = steps[frame.call]
+    // The caller's next step has the outcome on top of its stack.
+    const failed = BigInt(next.stack[next.stack.length - 1] ?? 1) === 0n
+    const size = frame.creates && !failed ? returned(s) : 0
+    const total = gasLeft(s) + kept - gasLeft(next)
+    const [code, forCode] = deposit(size, forge ? apartNow : total - s.gasCost >= size * price.byte)
+    const back = failed ? state + call.stateGas : 0
+    if (forge) {
+      // What the end costs is known by its price. The rest is the call's, whose recorded cost may be wrong, and which pays for a transaction of its own.
+      s.selfGas = failed && burns(s) ? s.gas - call.stateGas : s.gasCost + code - back
+      const more = total - s.selfGas
+      if (more > 0) call.selfGas += more
+      if (apartNow && size && call.selfGas >= price.account + 12_000) call.stateGas = price.account
+      call.asTx = call.depth === steps[0].depth && call.selfGas - call.stateGas >= 12_000
+    }
+    // What came back to a caller that had paid for the state is seen only here in a test.
+    const late = forge ? Math.min(0, total - s.selfGas) : 0
+    if (!forge || late) s.selfGas = total
+    if (failed) s.stateGas = -back
+    else if (size || late) s.stateGas = forCode + late
+    else if (s.stateGasCost === undefined && s.op === 'SELFDESTRUCT' && s.selfGas >= price.account) s.stateGas = price.account
+    caller.state += state + call.stateGas + s.stateGas
+  }
+
+  const go = (s: Step, next: StructLog) => {
+    const frame = open[open.length - 1]
+    // Also right for a call that enters no frame: the gas it hands on comes straight back.
+    s.selfGas = gasLeft(s) - gasLeft(next)
+    const makes = MAKES.test(s.op)
+    if (s.stateGasCost === undefined) {
+      // Where the trace does not say, the price does: it is far above all others.
+      if (s.op === 'SSTORE') s.stateGas = s.selfGas >= price.slot ? price.slot : s.selfGas < 0 ? -price.slot : 0
+      else if (makes && s.selfGas >= price.account && BigInt(next.stack[next.stack.length - 1] ?? 0) && (s.op !== 'CALL' || BigInt(s.stack[s.stack.length - 3] ?? 0))) s.stateGas = price.account
+    }
+    frame.state += s.stateGas
+  }
+
+  const end = (s: Step, used: number) => {
+    const { state } = open[0], partial = steps.some((x) => x.usedBefore !== undefined)
+    if (trace.failed) {
+      // Another failure than REVERT takes the rest of the gas, but not what was apart for new state.
+      s.selfGas = partial && before !== undefined ? trace.gas - before - used : burns(s) ? gasLeft(s) - (logs[0].stateGasReservoir ?? 0) : s.gasCost - state
+      s.stateGas = burns(s) || !partial ? -state : Math.min(0, s.selfGas - s.gasCost)
+    } else if (!to && returned(s)) {
+      const size = returned(s), [now] = deposit(size, true), [then] = deposit(size, false)
+      // Which price it was is told by what the trace says of new state, or by what is missing in the total.
+      const rest = before === undefined ? then : trace.gas - before - used - s.gasCost
+      const [code, forCode] = deposit(size, logs.some((l) => l.stateGasCost !== undefined || l.stateGasReservoir !== undefined) || Math.abs(rest - now) < Math.abs(rest - then))
+      s.selfGas = s.gasCost + code
+      s.stateGas = forCode
+    }
+  }
+
+  for (let index = 0; index < logs.length; index++) {
+    const l = logs[index], next = logs[index + 1], { code, storage } = open[open.length - 1]
+    const s: Step = { ...l, index, codeAddress: code, storageAddress: storage, selfGas: l.gasCost + (l.stateGasCost ?? 0), stateGas: l.stateGasCost ?? 0, used: 0 }
+    steps.push(s)
+    if (next && next.depth > l.depth) enter(s, next)
+    else if (next && next.depth < l.depth) leave(s, next)
+    else if (next && !next.gap) go(s, next)
+  }
+  let used = 0
+  const last = steps[steps.length - 1]
+  for (const s of steps) {
+    used = s.usedBefore ?? used
+    if (s === last && s.depth === steps[0].depth && (s.error || ENDS.test(s.op))) end(s, used)
+    used += s.selfGas
+    s.used = used
+  }
+  return steps
 }
 
 /** Storage as known at step `i`, per account, from the SLOAD/SSTOREs executed so far. */

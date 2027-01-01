@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { toHex, type Hex } from 'viem'
 import { Button, cx, Field, Input, Slider, Stat, Stats, Badge } from '../components/ui'
 import { traceCall, type StepTrace } from '../lib/chain'
-import { analyzeTrace, assemble, disassemble, pad32, storageAt, type Step } from '../lib/evm'
+import { analyzeTrace, assemble, disassemble, gasLeft, pad32, storageAt, type Step } from '../lib/evm'
 import { parseAmount } from '../lib/abi'
 import { int } from '../lib/format'
 import { debug, get } from '../store'
@@ -12,10 +12,10 @@ import type { WidgetProps } from './learn-types'
 /** An address with no code, which the trace temporarily gives the program. */
 const TARGET: Hex = '0x00000000000000000000000000000000000c0de0'
 /** Bounds a runaway loop; every built-in program needs far less. */
-const GAS = toHex(1_000_000)
+const GAS = 1_000_000
 const trim = (w: string) => `0x${BigInt(w.startsWith('0x') ? w : `0x${w}`).toString(16)}`
 
-interface Run { trace: StepTrace; steps: Step[]; ops: ReturnType<typeof disassemble>; storage: [string, string][] }
+interface Run { trace: StepTrace; /** Paid before the first step. */ before: number; steps: Step[]; ops: ReturnType<typeof disassemble>; storage: [string, string][] }
 
 export function Program({ widget, onResult }: WidgetProps<'program'>) {
   const [asm, setAsm] = useState(widget.asm)
@@ -33,10 +33,11 @@ export function Program({ widget, onResult }: WidgetProps<'program'>) {
   }
   const go = () => run(async () => {
     const { code, data, value } = inputs()
-    const trace = await traceCall({ from: get().accounts[0], to: TARGET, data, value, gas: GAS }, code)
-    const steps = analyzeTrace(trace, TARGET)
+    const trace = await traceCall({ from: get().accounts[0], to: TARGET, data, value, gas: toHex(GAS) }, code)
+    const before = trace.structLogs.length ? GAS - gasLeft(trace.structLogs[0]) : trace.gas
+    const steps = analyzeTrace(trace, TARGET, { before })
     const slots = [...(storageAt(steps, steps.length - 1).get(TARGET) ?? [])]
-    setDone({ trace, steps, ops: disassemble(code), storage: slots.map(([k, v]) => [trim(k), trim(v.value)]) })
+    setDone({ trace, before, steps, ops: disassemble(code), storage: slots.map(([k, v]) => [trim(k), trim(v.value)]) })
     setAt(0)
     const ret = trace.returnValue.replace(/^0x/, '')
     onResult({
@@ -49,7 +50,6 @@ export function Program({ widget, onResult }: WidgetProps<'program'>) {
 
   const step = done?.steps[Math.min(at, done.steps.length - 1)]
   const storage = done && step ? [...(storageAt(done.steps, step.index).get(TARGET) ?? [])] : []
-  const execution = useMemo(() => done?.steps.reduce((n, s) => n + (s.depth === done.steps[0].depth ? s.gasCost : 0), 0), [done])
   const ret = done?.trace.returnValue.replace(/^0x/, '')
 
   return (
@@ -73,9 +73,9 @@ export function Program({ widget, onResult }: WidgetProps<'program'>) {
         <>
           <Stats>
             <Stat label="Status" value={<Badge tone={done.trace.failed ? 'critical' : 'good'}>{done.trace.failed ? 'Reverted' : 'Success'}</Badge>} />
-            <Stat label="Gas, with 21,000 intrinsic" value={int(done.trace.gas)} />
+            <Stat label={`Gas, with ${int(done.before)} intrinsic`} value={int(done.trace.gas)} />
             {done.trace.truncated && <Stat label="Steps" value={<Badge tone="warning">Only the first {int(done.steps.length)}</Badge>} />}
-            <Stat label="Sum of step costs" value={int(execution ?? 0)} />
+            <Stat label="Sum of step costs" value={int(done.steps.at(-1)?.used ?? 0)} />
           </Stats>
           {ret ? <div><span className="muted">Returned </span><code className="learn-wrap">0x{ret}</code>{ret.length === 64 && <span className="muted"> = {BigInt(`0x${ret}`).toString()}</span>}</div> : <div className="muted">No return data.</div>}
         </>
@@ -106,7 +106,7 @@ export function Program({ widget, onResult }: WidgetProps<'program'>) {
           </div>
           <Stats>
             <Stat label="Instruction" value={step.op} />
-            <Stat label="Cost" value={int(step.gasCost)} />
+            <Stat label="Cost" value={int(step.selfGas)} sub={step.stateGas > 0 && `${int(step.stateGas)} for new state`} />
             <Stat label="Gas left before it" value={int(step.gas)} />
             <Stat label="Memory words" value={step.memory?.length ?? 0} />
           </Stats>

@@ -202,8 +202,8 @@ interface Activation {
 
 /** Room for functions that were entered in steps left out, and return in those shown. */
 const SLACK = 1 << 12
-const SHUFFLE = /^(PUSH\d+|DUP\d+|SWAP\d+|POP|JUMPDEST|JUMP)$/
-const LEAVE = /^(SWAP\d+|POP|JUMPDEST|JUMP)$/
+const SHUFFLE = /^(PUSH\d+|DUP(\d+|N)|SWAP(\d+|N)|EXCHANGE|POP|JUMPDEST|JUMP)$/
+const LEAVE = /^(SWAP(\d+|N)|EXCHANGE|POP|JUMPDEST|JUMP)$/
 
 function walk({ steps, frames, frameOf }: Analysis, tables: (Table | undefined)[], shown: (place: number) => boolean): Stops {
   const at = new Int32Array(steps.length), level = new Int32Array(steps.length)

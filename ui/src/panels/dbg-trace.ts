@@ -1,6 +1,8 @@
 import type { Hex } from 'viem'
+import { deepItems, BY_NAME } from '../lib/opcodes'
 import { fixedSlot, together } from '../lib/proxy'
-import { analyzeTrace, pad32, VM, type Step } from '../lib/evm'
+import { holds } from '../lib/upgrades'
+import { analyzeTrace, gasLeft, pad32, VM, type Origin, type Step } from '../lib/evm'
 import type { StorageLayout, Trace } from '../types'
 import type { Creation } from './dbg-creation'
 
@@ -60,21 +62,29 @@ export interface Analysis {
   steps: Step[]
   frames: Frame[]
   frameOf: Int32Array
-  /** Gas used after each step, excluding the intrinsic transaction cost. */
+  /** Gas used after each step, without what was paid before the first one. */
   used: Float64Array
+  /** What a transaction paid before its first step: its base cost, its calldata and, since Glamsterdam, the account of a new contract. */
+  before?: number
+  /** All it paid for new state, that account included. */
+  forState: number
 }
 
-export interface Root { to: Hex | null; input: Hex; value: bigint; created?: Hex | null }
+export interface Root { to: Hex | null; input: Hex; value: bigint; created?: Hex | null; gasLimit?: number; forge?: Origin['forge'] }
 
 export function analyse(trace: Trace, root: Root, hasMemory: boolean): Analysis {
-  const steps = analyzeTrace(trace, root.to)
+  const first = trace.structLogs[0]
+  // In a trace too long to show whole, the first step shown is not the first of the run.
+  const paid = first && root.gasLimit !== undefined ? root.gasLimit - gasLeft(first) - (first.usedBefore ?? 0) : undefined
+  const before = paid !== undefined && paid >= 0 ? paid : undefined
+  const steps = analyzeTrace(trace, root.to, { before, forge: root.forge })
   const frames: Frame[] = [{
     id: 0, parent: -1, type: root.to ? 'CALL' : 'CREATE', depth: steps[0]?.depth ?? 1, callStep: -1, start: 0, end: steps.length - 1,
     codeAddress: steps[0]?.codeAddress ?? null, storageAddress: steps[0]?.storageAddress ?? null,
     input: root.input, value: root.value, output: trace.returnValue, failed: trace.failed, rolledBack: false,
   }]
   const frameOf = new Int32Array(steps.length)
-  const used = new Float64Array(steps.length)
+  const used = Float64Array.from(steps, (s) => s.used)
   const open = [0]
   const close = (s: Step, at: number) => {
     const f = frames[open.pop()!]
@@ -94,7 +104,6 @@ export function analyse(trace: Trace, root: Root, hasMemory: boolean): Analysis 
       for (let n = f.start; n <= at; n++) if (frameOf[n] === f.id) steps[n].storageAddress = address
     }
   }
-  let total = 0
   for (let i = 0; i < steps.length; i++) {
     const s = steps[i]
     const prev = steps[i - 1]
@@ -115,8 +124,6 @@ export function analyse(trace: Trace, root: Root, hasMemory: boolean): Analysis 
     frameOf[i] = open[open.length - 1]
     if (s.gap) frames[frameOf[i]].partial = true
     for (const id of open) frames[id].end = i
-    total = (s.usedBefore ?? total) + s.selfGas
-    used[i] = total
   }
   if (!root.to && root.created) {
     const address = root.created.toLowerCase() as Hex
@@ -125,7 +132,31 @@ export function analyse(trace: Trace, root: Root, hasMemory: boolean): Analysis 
   }
   for (const f of frames) f.rolledBack = f.failed || (f.parent >= 0 && frames[f.parent].rolledBack)
   if (!hasMemory) readInputs(steps, frames, frameOf)
-  return { steps, frames, frameOf, used }
+  const { account } = holds('state')!
+  // Before Glamsterdam, a creation pays 53,000 and its calldata, and up to 3,072 for the size of the init code.
+  const made = !root.to && before !== undefined && before - calldataGas(root.input) > account
+  return { steps, frames, frameOf, used, before, forState: steps.reduce((n, s) => n + s.stateGas, made ? account : 0) }
+}
+
+const calldataGas = (data: Hex) => (data.slice(2).match(/../g) ?? []).reduce((n, b) => n + (b === '00' ? 4 : 16), 0)
+
+/** Which items of the stack, counted from the top, a step copies or swaps. */
+export function moves(s: Step): { copies?: number; swaps?: [number, number] } {
+  const k = Number(/^(?:DUP|SWAP)(\d+)$/.exec(s.op)?.[1] ?? s.items?.[0])
+  if (!k) return {}
+  return s.op.startsWith('DUP') ? { copies: k - 1 } : { swaps: s.op === 'EXCHANGE' ? [k, s.items![1]] : [0, k] }
+}
+
+/** DUPN, SWAPN and EXCHANGE name their items in the code, which a trace does not repeat. `codeOf` gives that of a frame. */
+export async function readItems({ steps, frames, frameOf }: Analysis, codeOf: (f: Frame) => Promise<string | undefined> | string | undefined) {
+  const codes = new Map<number, string | undefined>()
+  for (const s of steps) {
+    const deep = BY_NAME.get(s.op)?.deep, f = frameOf[s.index]
+    if (!deep) continue
+    if (!codes.has(f)) codes.set(f, await codeOf(frames[f]))
+    const code = codes.get(f)
+    if (code) s.items = deepItems(parseInt(code.slice(4 + s.pc * 2, 6 + s.pc * 2) || '00', 16), deep)
+  }
 }
 
 /**
@@ -193,14 +224,20 @@ function namer(layout: StorageLayout, seen: Preimage[]) {
   }
 }
 
-/** Cumulative gas only rises, so even sampling is faithful; both ends are kept. */
+/** Few enough points to draw. The total can fall, where gas for new state comes back, so each stretch keeps its lowest and its highest. */
 export function sample(used: Float64Array, max = 1500): [number, number][] {
-  const n = used.length
+  const n = used.length, parts = max / 2
   if (n <= max) return Array.from(used, (v, i) => [i, v])
-  return Array.from({ length: max }, (_, k) => {
-    const i = Math.round((k * (n - 1)) / (max - 1))
-    return [i, used[i]]
-  })
+  const at = new Set([0, n - 1])
+  for (let k = 0; k < parts; k++) {
+    let low = Math.floor((k * n) / parts), high = low
+    for (let i = low; i < Math.floor(((k + 1) * n) / parts); i++) {
+      if (used[i] < used[low]) low = i
+      if (used[i] > used[high]) high = i
+    }
+    at.add(low).add(high)
+  }
+  return [...at].sort((a, b) => a - b).map((i) => [i, used[i]])
 }
 
 const REVERT_END = /^JUMPDEST,(PUSH\d+,)MLOAD,DUP1,SWAP2,SUB,SWAP1,REVERT$/

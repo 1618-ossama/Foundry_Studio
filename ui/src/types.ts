@@ -37,6 +37,10 @@ export interface StructLog {
   op: string
   gas: number
   gasCost: number
+  /** Since Glamsterdam, what the step pays for new state, or gets back for it. Left out where it is zero. Of a call, Anvil 1.10 gives that of the callee too. */
+  stateGasCost?: number
+  /** Gas that the transaction has apart for new state, as its limit is above what code may use. */
+  stateGasReservoir?: number
   depth: number
   stack: Hex[]
   memory?: Hex[]
@@ -46,8 +50,10 @@ export interface StructLog {
   gap?: number
   /** Gas used before this step, where the steps shown do not add up to it. */
   usedBefore?: number
-  /** For a call kept from the left-out part: the gas its callee started with. */
+  /** For a call kept from the left-out part: the gas its callee started with, what the transaction had apart then, and what the caller had left meanwhile. */
   entered?: number
+  apart?: number
+  kept?: number
 }
 export interface Trace { gas: number; failed: boolean; returnValue: Hex; structLogs: StructLog[] }
 
@@ -71,6 +77,6 @@ export interface TxRequest { from: Hex; to?: Hex; data?: Hex; value?: Hex; gas?:
 export interface TxTerms { gasPrice?: Hex; maxFeePerGas?: Hex; maxPriorityFeePerGas?: Hex; accessList?: unknown[]; authorizationList?: unknown[] }
 
 export interface RpcTx extends TxTerms { hash: Hex; from: Hex; to: Hex | null; input: Hex; value: Hex; nonce: Hex; gas: Hex; blockNumber: Hex | null; transactionIndex: Hex | null; type: Hex; r?: Hex; s?: Hex; yParity?: Hex; v?: Hex }
-export interface RpcBlock { number: Hex; hash: Hex; parentHash: Hex; timestamp: Hex; gasUsed: Hex; gasLimit: Hex; baseFeePerGas?: Hex; miner: Hex; stateRoot: Hex; transactions: RpcTx[] }
+export interface RpcBlock { number: Hex; hash: Hex; parentHash: Hex; timestamp: Hex; gasUsed: Hex; gasLimit: Hex; baseFeePerGas?: Hex; miner: Hex; stateRoot: Hex; transactions: RpcTx[]; /** Since Glamsterdam. */ slotNumber?: Hex; blockAccessListHash?: Hex }
 export interface RpcLog { address: Hex; topics: Hex[]; data: Hex; logIndex: Hex }
 export interface RpcReceipt { status: Hex; gasUsed: Hex; cumulativeGasUsed: Hex; effectiveGasPrice: Hex; contractAddress: Hex | null; logs: RpcLog[]; blockNumber: Hex; blockHash: Hex; transactionHash: Hex }

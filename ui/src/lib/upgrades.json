@@ -1,0 +1,51 @@
+[
+  { "id": "london", "name": "London", "code": 24576, "init": 49152 },
+  { "id": "paris", "name": "the Merge" },
+  { "id": "shanghai", "name": "Shapella" },
+  { "id": "cancun", "name": "Dencun" },
+  { "id": "prague", "name": "Pectra" },
+  {
+    "id": "osaka",
+    "name": "Fusaka",
+    "writes": {
+      "22100": "cold, zero to non-zero",
+      "20000": "warm, zero to non-zero",
+      "5000": "cold, changes a non-zero value",
+      "2900": "warm, changes a non-zero value",
+      "2200": "cold, value unchanged",
+      "100": "warm, value unchanged or already written in this transaction"
+    }
+  },
+  {
+    "id": "amsterdam",
+    "name": "Glamsterdam",
+    "since": { "1": 1800974423, "11155111": 1791294816, "560048": 1797361944 },
+    "experimental": true,
+    "code": 65536,
+    "init": 131072,
+    "state": { "byte": 1530, "slot": 97920, "account": 183600 },
+    "writes": {
+      "12100": "cold, first change in this transaction",
+      "10100": "warm, first change in this transaction",
+      "2100": "cold, value unchanged"
+    },
+    "opcodes": [
+      "31 BALANCE|address|wei|100|Balance of an account|3,000 if it is cold",
+      "3b EXTCODESIZE|address|size|200|Code size of an account|3,100 if it is cold",
+      "3c EXTCODECOPY|address dst src size||200|Copies another account's code to memory|3,100 if it is cold",
+      "3f EXTCODEHASH|address|hash|100|Hash of an account's code|3,000 if it is cold",
+      "4b SLOTNUM||number|2|Number of the slot the block is in",
+      "55 SSTORE|slot word||100|Writes storage|2,100 if the slot is cold; 10,000 more for its first change in a transaction, and 97,920 for a new slot",
+      "e6 DUPN||copy|3|Duplicates an item that DUP16 does not reach, the 17th to the 235th. The next byte says which",
+      "e7 SWAPN|||3|Swaps the top with an item that SWAP16 does not reach, the 18th to the 236th. The next byte says which",
+      "e8 EXCHANGE|||3|Swaps two items below the top. The next byte says which",
+      "f0 CREATE|value offset size|address|12000|Deploys a contract from init code in memory|183,600 more for the new account, and 1,530 for each byte of its code",
+      "f1 CALL|gas to value inOff inSize outOff outSize|ok|100|Calls an account|3,000 if it is cold; 11,300 more with value, and 183,600 if that creates it",
+      "f2 CALLCODE|gas to value inOff inSize outOff outSize|ok|100|Deprecated predecessor of DELEGATECALL|3,000 if the account is cold; 11,300 more with value",
+      "f4 DELEGATECALL|gas to inOff inSize outOff outSize|ok|100|Runs another account's code on this storage, keeping caller and value|3,000 if it is cold",
+      "f5 CREATE2|value offset size salt|address|12000|Deploys to an address derived from salt and code|183,600 more for the new account, and 1,530 for each byte of its code",
+      "fa STATICCALL|gas to inOff inSize outOff outSize|ok|100|Call that forbids state changes|3,000 if the account is cold",
+      "ff SELFDESTRUCT|address||5000|Sends the balance; only deletes code in the creating transaction|3,000 more if the receiver is cold; 9,000 and 183,600 more if that creates it"
+    ]
+  }
+]

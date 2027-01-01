@@ -28,7 +28,7 @@ async function people() {
 async function raw(from: Key, tx: { to: Hex; data?: Hex; authorizationList?: Awaited<ReturnType<Key['signAuthorization']>>[] }) {
   const price = BigInt(await rpc<Hex>('eth_gasPrice'))
   const signed = await from.signTransaction({
-    ...tx, chainId: await chainId(), nonce: await nonceOf(from.address), gas: 300_000n,
+    ...tx, chainId: await chainId(), nonce: await nonceOf(from.address), gas: 1_500_000n,
     maxFeePerGas: price * 2n, maxPriorityFeePerGas: price / 2n, type: tx.authorizationList ? 'eip7702' : 'eip1559',
   } as Parameters<Key['signTransaction']>[0])
   return receiptOf(await rpc<Hex>('eth_sendRawTransaction', signed))

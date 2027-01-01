@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 import { useWidth } from '../components/charts'
 import { Icon } from '../components/Icon'
-import { Button, Check, cx, Empty, ErrorBox, Field, Input, Split, Stat, Stats, Tabs, Toolbar } from '../components/ui'
+import { Button, Check, cx, Empty, ErrorBox, Field, Input, Note, Split, Stat, Stats, Tabs, Toolbar } from '../components/ui'
 import { compact, int } from '../lib/format'
 import { openPanel, openProblems, useStore, type TestRun } from '../store'
 import { Campaign } from './tests-campaign'
@@ -14,6 +14,7 @@ import { SymbolicView } from './tests-symbolic'
 import { saveReport } from './report'
 import { testReport } from './report-model'
 import { allTests, counts, matchFor, parseResult, testedNothing, type Status, type Suite, type Test } from './tests-model'
+import { CHOICES } from '../lib/upgrades'
 import { cancel, fieldError, FIELDS, isBusy, resetFor, run, useTests, type View } from './tests-state'
 import './Tests.css'
 
@@ -69,9 +70,10 @@ export default function Tests() {
               <div className="tests-conditions-form">
                 {FIELDS.map((f) => (
                   <Field key={f.key} label={f.label} error={fieldError(f.key, form[f.key])}>
-                    <Input mono placeholder={f.placeholder} value={form[f.key]} onValue={(v) => edit({ [f.key]: v })} />
+                    <Input mono placeholder={f.placeholder} value={form[f.key]} onValue={(v) => edit({ [f.key]: v })} list={f.key === 'evmVersion' ? 'tests-evm' : undefined} />
                   </Field>
                 ))}
+                <datalist id="tests-evm">{CHOICES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</datalist>
                 <Check checked={form.viaIr} onValue={(viaIr) => edit({ viaIr })}>Compile via IR</Check>
               </div>
             )}
@@ -127,6 +129,7 @@ function Results({ suites, tests, narrow, selected, run: last }: { suites: Suite
   const detail = test && <Detail key={test.id} test={test} run={last} />
   return (
     <>
+      {last.rules && <div className="tests-error"><Note tone="warning">These tests ran under the rules of {last.rules.run}, while the chain they forked has those of {last.rules.chain}: Forge goes by the project, not by the chain. Choose {last.rules.chain} as the EVM version under Conditions, or set <code className="mono">hardfork = "{last.rules.chain}"</code> in foundry.toml.</Note></div>}
       <div className="tests-overview">
         <Stats>
           <Stat label="Passed" value={int(n.Success)} sub={nothing > 0 ? `${int(nothing)} tested nothing` : undefined} />

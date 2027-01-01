@@ -1,23 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { call } from '../backend'
 import { Markdown } from '../components/Markdown'
-import { Check, cx, Empty, Input, Select } from '../components/ui'
-import { OPCODES } from '../lib/opcodes'
+import { Badge, Check, cx, Empty, Input, Select } from '../components/ui'
+import { BY_NAME, opcodesOf } from '../lib/opcodes'
+import { CHOICES, today, upgrade, UPGRADES } from '../lib/upgrades'
 import { PANELS } from '../docks'
 import { useStore } from '../store'
 import { anchor, TOPICS } from './docs-topics'
 import './Docs.css'
 
-const OPS = [...OPCODES.values()].sort((a, b) => a.code - b.code)
+/** What the table says holds since Osaka. Older rules had other prices. */
+const RULES = CHOICES.slice(0, CHOICES.findIndex((c) => c.value === 'osaka') + 1)
 const hex = (n: number) => n.toString(16).padStart(2, '0')
 
 function OpcodeTable() {
   const [q, setQ] = useState('')
-  const needle = q.trim().toLowerCase()
-  const rows = OPS.filter((o) => !needle || o.name.toLowerCase().includes(needle) || o.doc.toLowerCase().includes(needle) || `0x${hex(o.code)}`.startsWith(needle))
+  const [rules, setRules] = useState(today().id)
+  const needle = q.trim().toLowerCase(), u = upgrade(rules)!, older = opcodesOf(UPGRADES[UPGRADES.indexOf(u) - 1])
+  const rows = opcodesOf(u).filter((o) => !needle || o.name.toLowerCase().includes(needle) || o.doc.toLowerCase().includes(needle) || `0x${hex(o.code)}`.startsWith(needle))
   return (
     <div className="docs-ops">
-      <Input aria-label="Filter opcodes" placeholder="Filter by name, byte (0x54) or description" value={q} onValue={setQ} />
+      <div className="row">
+        <Input aria-label="Filter opcodes" placeholder="Filter by name, byte (0x54) or description" value={q} onValue={setQ} />
+        <Select aria-label="Rules" value={rules} onValue={setRules} options={RULES} />
+      </div>
       {!rows.length ? <p className="muted">No opcode matches “{q}”.</p> : (
         <table className="table">
           <thead><tr><th>Byte</th><th>Name</th><th>Stack in → out</th><th className="num">Gas</th><th>Effect</th></tr></thead>
@@ -25,10 +31,10 @@ function OpcodeTable() {
             {rows.map((o) => (
               <tr key={o.code}>
                 <td className="mono">{hex(o.code)}</td>
-                <td className="mono">{o.name}</td>
+                <td className="mono">{o.name}{u.opcodes && !older.some((x) => x.code === o.code) && <> <Badge tone="info">new</Badge></>}</td>
                 <td className="mono">{o.inputs.join(' ') || '·'} → {o.outputs.join(' ') || '·'}</td>
                 <td className="num">{o.gas}</td>
-                <td>{o.doc}</td>
+                <td>{o.doc}{o.more && <small className="muted docs-more">Costs {o.more}</small>}</td>
               </tr>
             ))}
           </tbody>
@@ -65,7 +71,7 @@ export default function Docs() {
   const found = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean)
     return TOPICS.filter((t) => {
-      const text = `${t.title} ${t.body} ${t.id === 'opcode-reference' ? OPS.map((o) => o.name).join(' ') : ''}`.toLowerCase()
+      const text = `${t.title} ${t.body} ${t.id === 'opcode-reference' ? [...BY_NAME.keys()].join(' ') : ''}`.toLowerCase()
       return words.every((w) => text.includes(w))
     })
   }, [q])

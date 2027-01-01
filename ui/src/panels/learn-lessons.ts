@@ -107,7 +107,7 @@ PUSH 32 PUSH 0 RETURN`),
       },
       {
         title: 'Storage persists',
-        text: `**Storage** is a per-account map from 256-bit keys to 256-bit values that survives between transactions. It is by far the most expensive place to put data: the first write of a zero slot costs 22,100 gas.
+        text: `**Storage** is a per-account map from 256-bit keys to 256-bit values that survives between transactions. It is by far the most expensive place to put data: the first write of a zero slot costs 22,100 gas, and 110,020 since Glamsterdam.
 
 This experiment simulates the call (\`debug_traceCall\`), so the write is traced but not committed. Run it twice: the slot starts at zero both times.`,
         widget: program(`
@@ -271,29 +271,33 @@ Edit the arguments and watch the words change.`,
     steps: [
       {
         title: 'Cold and warm',
-        text: `Every transaction pays 21,000 gas before running any code. Instructions then have their own price.
+        text: `Every transaction pays a base cost before running any code: 21,000 gas, or 15,000 since Glamsterdam if it sends no value. Instructions then have their own price.
 
-The first access to a storage slot in a transaction is **cold** (\`SLOAD\` 2,100); later ones are **warm** (100). The same applies to other accounts: \`BALANCE\` costs 2,600 cold and 100 warm.`,
+The first access to a storage slot in a transaction is **cold** (\`SLOAD\` 2,100); later ones are **warm** (100). The same applies to other accounts: \`BALANCE\` costs 2,600 cold, or 3,000 since Glamsterdam, and 100 warm.
+
+Glamsterdam is the upgrade that begins on mainnet on 26 January 2027. Which rules your node runs is shown in the *Node* panel under *Hardfork*: \`Amsterdam\` are the new ones.`,
         widget: program(`
 PUSH 0 SLOAD POP        ; cold
 PUSH 0 SLOAD POP        ; warm
 PUSH20 0x2222222222222222222222222222222222222222 BALANCE POP
 PUSH20 0x2222222222222222222222222222222222222222 BALANCE POP`),
-        check: { question: 'Total gas, including the 21,000 intrinsic cost?', key: 'gas', hint: 'PUSH0 and POP cost 2 each, PUSH20 costs 3.' },
+        check: { question: 'Total gas, including the base cost?', key: 'gas', hint: 'PUSH0 and POP cost 2 each, PUSH20 costs 3.' },
       },
       {
         title: 'Writing storage, and refunds',
         text: `\`SSTORE\` is priced by what changes:
 
-| write | gas (cold slot) |
-| --- | --- |
-| zero → non-zero | 22,100 |
-| non-zero → other non-zero | 5,000 |
-| unchanged value | 2,200 |
+| write to a cold slot | gas | since Glamsterdam |
+| --- | --- | --- |
+| zero → non-zero | 22,100 | 110,020 |
+| non-zero → other non-zero | 5,000 | 12,100 |
+| unchanged value | 2,200 | 2,100 |
 
-A second write to an already modified slot costs 100. Restoring a slot to zero earns a **refund**, capped at one fifth of the gas used. Here the slot goes 0 → 1 → 0: the refund would be 19,900 but the cap trims it.`,
+A second write to an already modified slot costs 100. Restoring a slot to zero earns a **refund**, capped at one fifth of the gas used. Here the slot goes 0 → 1 → 0: the refund would be 19,900 but the cap trims it.
+
+Since Glamsterdam, 97,920 of the 110,020 gas are for **new state**: 1,530 for each of the 64 bytes that a slot adds to what every node has to keep. As nothing stays here, they come back in full, and only the rest falls under the cap.`,
         widget: program(`
-PUSH 1 PUSH 0 SSTORE    ; 22100
+PUSH 1 PUSH 0 SSTORE    ; a new slot
 PUSH 0 PUSH 0 SSTORE    ; 100, earns a refund`),
       },
       {

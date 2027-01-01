@@ -1,5 +1,5 @@
 // Runs every step of every lesson, and the consensus panel.
-import { assert, flat, step, until, withStudio } from './harness.mjs'
+import { assert, flat, sinceGlamsterdam, step, until, withStudio } from './harness.mjs'
 
 async function lessons({ page, rpc, open, node, inPage }, only) {
   await node()
@@ -15,9 +15,10 @@ async function lessons({ page, rpc, open, node, inPage }, only) {
     'execution/0': 1, 'abi/0': '0xa9059cbb', 'abi/1': 96, 'gas-patterns/0': 'SumUnchecked', 'delegatecall/0': 9,
     'reentrancy/0': 0, 'reentrancy/1': 5n * 10n ** 18n, 'tx-origin/0': 0, 'tx-origin/1': 'revert', 'tx-lifecycle/0': 1,
     'amm/0': 'grows',
-    // 21,000 + cold and warm SLOAD, cold and warm BALANCE, and the pushes and pops around them.
-    'gas/0': 21_000 + (2 + 2100 + 2) + (2 + 100 + 2) + (3 + 2600 + 2) + (3 + 100 + 2),
   }
+  // The base cost, cold and warm SLOAD, cold and warm BALANCE, and the pushes and pops around them.
+  const cost = (base, cold) => base + (2 + 2100 + 2) + (2 + 100 + 2) + (3 + cold + 2) + (3 + 100 + 2)
+  expected['gas/0'] = (await sinceGlamsterdam(rpc)) ? cost(15_000, 3000) : cost(21_000, 2600)
   for (const lesson of all.filter((_, i) => i % 2 === only)) {
     await panel.locator('.learn-nav button', { hasText: lesson.title }).click()
     for (const [i, s] of lesson.steps.entries()) {

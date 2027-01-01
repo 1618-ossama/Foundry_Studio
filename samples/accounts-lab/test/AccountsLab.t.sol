@@ -96,7 +96,7 @@ contract EntryPointTest is Test {
         Call[] memory calls = new Call[](1);
         calls[0] = Call(address(board), value, abi.encodeCall(Board.poke, ()));
         ops = new Op[](1);
-        ops[0] = Op(address(account), entry.nonces(address(account)), abi.encodeCall(SmartAccount.run, (calls)), 200_000, 0.01 ether, address(paymaster), "");
+        ops[0] = Op(address(account), entry.nonces(address(account)), abi.encodeCall(SmartAccount.run, (calls)), 600_000, 0.01 ether, address(paymaster), "");
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, this.hashOf(ops[0]));
         ops[0].signature = sig(v, r, s);
     }

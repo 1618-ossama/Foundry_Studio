@@ -163,11 +163,11 @@ await withStudio(async ({ page, rpc, open, node, shot }) => {
   await clean('blob')
 
   await go('Blobs', 1)
-  await press('Send both and mine')
+  await press('Send them and mine')
   await w.getByText('Same', { exact: true }).waitFor()
-  assert.equal(BigInt((await latest()).excessBlobGas), 524_288n)
+  assert.equal(BigInt((await latest()).excessBlobGas), 655_360n)
   assert.equal(await ask('anvil_getAutomine'), true)
-  await answer((12 / 3) * 131_072)
+  await answer((15 / 3) * 131_072)
   await clean('blobfee')
 
   await go('Blobs', 2)

@@ -1,8 +1,9 @@
 export interface FnGas { calls: number; min: number; mean: number; median: number; max: number }
 import { keccak256, toHex } from 'viem'
+import { holds, today, upgrade } from '../lib/upgrades'
 export interface GasContract { contract: string; deployment: { gas: number; size: number }; functions: Record<string, FnGas> }
 export type Metric = 'mean' | 'median' | 'min' | 'max'
-export interface Conditions { optimizerRuns?: number; viaIr?: boolean; evmVersion?: string; matchContract?: string }
+export interface Conditions { optimizerRuns?: number; viaIr?: boolean; evmVersion?: string; /** Rules to run under, with the code as the project builds it. */ hardfork?: string; matchContract?: string }
 export interface Measurement {
   at: number
   conditions: Conditions
@@ -12,7 +13,8 @@ export interface Measurement {
 }
 export interface Baseline extends Measurement { name: string; /** From a time when projects with long, similar paths shared their baselines: it may be another's. */ unsure?: boolean }
 
-export const CODE_LIMIT = 24_576
+/** The largest contract under the rules of a measurement, or of mainnet if it says nothing of them. */
+export const codeLimit = (c: Conditions) => holds('code', upgrade(c.hardfork ?? c.evmVersion) ?? today())!
 
 export const contractName = (id: string) => id.slice(id.lastIndexOf(':') + 1)
 
@@ -26,7 +28,7 @@ const plainKey = (project: string) => `gas-${project.replace(/[^a-zA-Z0-9_-]/g, 
 export const oldStoreKey = (project: string) => plainKey(project).slice(0, 64)
 
 export const describeConditions = (c: Conditions) =>
-  [c.optimizerRuns === undefined ? 'project optimizer' : `optimizer ${c.optimizerRuns.toLocaleString('en-US')} runs`, c.viaIr && 'via-IR', c.evmVersion, c.matchContract && `tests ${c.matchContract}`]
+  [c.optimizerRuns === undefined ? 'project optimizer' : `optimizer ${c.optimizerRuns.toLocaleString('en-US')} runs`, c.viaIr && 'via-IR', c.evmVersion, c.hardfork && `the rules of ${c.hardfork}`, c.matchContract && `tests ${c.matchContract}`]
     .filter(Boolean).join(', ')
 
 export interface Delta { contract: string; item: string; before: number; after: number; delta: number }
@@ -54,6 +56,16 @@ export function otherForge(before: Measurement, now: Measurement): string | unde
   // What has no version was measured by an app that was made for 1.10.
   if (!is || (then ?? '1.10') === is) return
   return `This baseline was ${then ? `measured with Forge ${then}` : 'saved without the version of Forge'}, the current measurement with ${is}. Releases count and meter gas differently, so some differences may not come from your code. Save a new baseline.`
+}
+
+/**
+ * Forge 1.10 and 1.11 count a deployment since Glamsterdam in a way of their own: without the gas for the account, and
+ * with the minimum price of the calldata in full, also where that is not what has to be paid. So it is with much calldata.
+ */
+export function roughly({ conditions, forge }: Measurement): string | undefined {
+  const rules = upgrade(conditions.hardfork), line = releaseLine(forge)
+  if (!rules || !holds('state', rules) || !/^1\.1[01]$/.test(line ?? '')) return
+  return `Forge ${line} is not exact under these rules for deployments, and for calls with much calldata. The receipt on a local node is.`
 }
 
 export const percent = (from: number, to: number) => (from ? ((to - from) / from) * 100 : 0)

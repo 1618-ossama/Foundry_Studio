@@ -3,9 +3,9 @@
 import { isDeepStrictEqual } from 'node:util'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 
@@ -35,13 +35,15 @@ export async function becomes(read, wanted, what) {
 }
 /** Nothing is wider than `locator` has room for, once charts and the like have followed a new size. */
 export async function fits(locator, what) {
-  const over = () => locator.evaluate((e) => e.scrollWidth - e.clientWidth)
-  await until(async () => (await over()) <= 1, what).catch(() => {})
-  assert.ok((await over()) <= 1, `${what}: ${await over()} px too wide`)
+  let over
+  await until(async () => (over = await locator.evaluate((e) => e.scrollWidth - e.clientWidth)) <= 1, what).catch(() => {})
+  assert.ok(over <= 1, `${what}: ${over} px too wide`)
 }
 /** Text of an element on one line. */
 export const flat = async (locator) => (await locator.innerText()).replace(/\s*\n+\s*/g, ' | ')
 export const step = (name) => console.log('ok  ', name)
+/** Whether the running Anvil has the rules of Glamsterdam, which a release of Foundry will have by default one day. */
+export const sinceGlamsterdam = async (rpc) => (await rpc('rpc.call', { method: 'anvil_nodeInfo' })).hardFork === 'Amsterdam'
 
 const ui = join(import.meta.dirname, '..')
 const freePort = () => new Promise((r) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)) }) })
@@ -60,10 +62,29 @@ export async function serve(start) {
   throw new Error('a server for the test did not start')
 }
 
-const servers = new Set()
+/** With HARDFORK=amsterdam, every Anvil the app starts has the rules of that upgrade, unless it is told others. */
+function foundry(tmp) {
+  if (!process.env.HARDFORK) return {}
+  // Where the app looks for it, in the same order.
+  const places = [join(process.env.FOUNDRY_DIR || join(homedir(), '.foundry'), 'bin'), ...process.env.PATH.split(':')]
+  const installed = places.find((d) => existsSync(join(d, 'anvil'))), dir = join(tmp, 'foundry')
+  mkdirSync(join(dir, 'bin'), { recursive: true })
+  for (const tool of ['forge', 'cast', 'chisel']) symlinkSync(join(installed, tool), join(dir, 'bin', tool))
+  writeFileSync(join(dir, 'bin/anvil'), `#!/bin/sh
+case " $* " in *--hardfork*|*--version*) ;; *) set -- "--hardfork=${process.env.HARDFORK}" "$@";; esac
+exec "${installed}/anvil" "$@"
+`, { mode: 0o755 })
+  return { FOUNDRY_DIR: dir }
+}
+
+const servers = new Set(), folders = new Set()
 // `finally` is skipped when the test is ended from outside, and for the other studios of a suite in
 // which one has failed.
-process.on('exit', () => { for (const p of servers) p.kill('SIGTERM') })
+process.on('exit', () => {
+  for (const p of servers) p.kill('SIGTERM')
+  // Something may still be written there, so what cannot be removed now is left.
+  for (const d of folders) try { rmSync(d, { recursive: true, force: true }) } catch {}
+})
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1))
 
 /**
@@ -79,7 +100,8 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => p
  */
 export async function withStudio(f, { width = 1480, height = 920, env: extraEnv = {} } = {}) {
   const tmp = mkdtempSync(join(tmpdir(), 'studio-e2e-'))
-  const procs = []
+  folders.add(tmp)
+  const procs = [], tools = foundry(tmp)
   const run = (cmd, args, env, options = {}) => {
     const p = spawn(cmd, args, { env: { ...process.env, ...env }, stdio: ['ignore', 'ignore', 'inherit'], ...options })
     procs.push(p)
@@ -88,7 +110,7 @@ export async function withStudio(f, { width = 1480, height = 920, env: extraEnv 
   }
   let browser
   try {
-    const backend = (port) => run(join(ui, '../target/debug/studio-devserver'), [], { STUDIO_PORT: String(port), STUDIO_DATA: join(tmp, 'data'), ...extraEnv })
+    const backend = (port) => run(join(ui, '../target/debug/studio-devserver'), [], { STUDIO_PORT: String(port), STUDIO_DATA: join(tmp, 'data'), ...tools, ...extraEnv })
     const bridge = await serve(backend)
     const web = await serve((port) => run(join(ui, 'node_modules/.bin/vite'), ['--logLevel', 'silent', '--bypass-lock'], { UI_PORT: String(port), STUDIO_PORT: String(bridge.port) }, { cwd: ui }))
     browser = await chromium.launch()
@@ -142,5 +164,6 @@ export async function withStudio(f, { width = 1480, height = 920, env: extraEnv 
     // Wait for each: the backend still has to stop its node and shells, and may be writing to `tmp`.
     await Promise.all(procs.map((p) => p.exitCode !== null || p.signalCode ? null : new Promise((r) => { p.on('exit', r); p.kill('SIGTERM') })))
     rmSync(tmp, { recursive: true, force: true })
+    folders.delete(tmp)
   }
 }

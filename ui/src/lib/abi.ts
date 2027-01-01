@@ -1,5 +1,7 @@
-import { decodeErrorResult, decodeEventLog, decodeFunctionData, decodeFunctionResult, isAddress, toFunctionSelector, type Abi, type AbiFunction, type AbiParameter, type Hex } from 'viem'
+import { decodeErrorResult, decodeEventLog, decodeFunctionData, decodeFunctionResult, isAddress, parseAbi, toFunctionSelector, type Abi, type AbiFunction, type AbiParameter, type Hex } from 'viem'
 import type { Contract } from '../types'
+import { eth } from './format'
+import { ETH_EVENTS } from './names'
 
 /** Turns form text into the JS value viem expects for `p`. Arrays and tuples are entered as JSON. */
 export function parseArg(p: AbiParameter, raw: string): unknown {
@@ -98,11 +100,14 @@ export const decodeOutput = (input: Hex, output: Hex, cs: HasAbi[]): string | un
     return formatValue(decodeFunctionResult({ abi: [item], functionName: item.name, data: output }))
   })
 
-export const decodeLog = (log: { topics: Hex[]; data: Hex }, cs: HasAbi[]): Decoded | undefined =>
-  first(cs, (c) => {
+const ETH_TRANSFER = parseAbi(['event Transfer(address indexed from, address indexed to, uint256 amount)'])
+
+export const decodeLog = (log: { address?: Hex; topics: Hex[]; data: Hex }, cs: HasAbi[]): Decoded | undefined =>
+  first(log.address?.toLowerCase() === ETH_EVENTS ? [{ name: 'ETH', abi: ETH_TRANSFER }] : cs, (c) => {
     const d = decodeEventLog({ abi: c.abi, topics: log.topics as [Hex, ...Hex[]], data: log.data })
     const item = c.abi.find((i) => i.type === 'event' && i.name === d.eventName)
-    return { name: String(d.eventName), contract: c.name, plugin: c.plugin, args: named((item as { inputs?: AbiParameter[] })?.inputs, d.args) }
+    const args = named((item as { inputs?: AbiParameter[] })?.inputs, d.args)
+    return { name: String(d.eventName), contract: c.name, plugin: c.plugin, args: c.abi === ETH_TRANSFER ? args.map((a) => (a.name === 'amount' ? { ...a, type: 'wei', value: `${a.value} (${eth(a.value)})` } : a)) : args }
   })
 
 /** How Forge's `vm` reports a failed assertion or a misused cheatcode. */

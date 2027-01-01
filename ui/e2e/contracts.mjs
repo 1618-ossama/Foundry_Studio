@@ -19,7 +19,8 @@ await withStudio(async ({ page, open, project, node, inPage, app }) => {
   await deposit.getByLabel('Value to send').fill('2 ether')
   await deposit.getByRole('button', { name: 'Send', exact: true }).click()
   await deposit.getByText('Success').waitFor()
-  assert.match(await flat(deposit.locator('.interact-event')), /Deposited .*account: 0xf39F.*amount: 2000000000000000000/)
+  // Since Glamsterdam, the ETH that moves is an event of its own.
+  assert.match(await flat(deposit.locator('.interact-event', { hasText: 'Deposited' })), /Deposited .*account: 0xf39F.*amount: 2000000000000000000/)
   const balance = await expand('balanceOf')
   await balance.getByRole('textbox').fill(alice)
   await balance.getByRole('button', { name: 'Call' }).click()

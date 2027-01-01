@@ -3,9 +3,11 @@ import { BackendError, call, type Consent } from '../backend'
 import { chainChanged, get, labelAddress, shared } from '../store'
 import type { CallFrame, Contract, RpcBlock, RpcReceipt, RpcTx, Trace, TxRequest, TxTerms } from '../types'
 import { decodeRevert } from './abi'
-import { codeMatches } from './evm'
+import { analyzeTrace, codeMatches } from './evm'
 import { int } from './format'
+import { OPCODES } from './opcodes'
 import { addressIn, BEACON, IMPLEMENTATION } from './proxy'
+import { holds } from './upgrades'
 import { changesUnmined } from './unmined'
 
 export async function rpc<T = any>(method: string, ...params: unknown[]) {
@@ -61,15 +63,30 @@ export async function receiptOf(hash: Hex, tries = 100): Promise<RpcReceipt> {
 }
 
 /**
+ * What a transaction needs, and half as much again for state that moves before it is mined, such as time-based interest.
+ * Not more than a block holds: since Glamsterdam, deploying a contract can take most of one.
+ */
+async function enoughGas(tx: TxRequest): Promise<Hex> {
+  const limit = getBlock('latest', false).then((b) => BigInt(b!.gasLimit)).catch(() => undefined)
+  const need = BigInt(await rpc<Hex>('eth_estimateGas', tx).catch(async (e) => {
+    const most = await limit
+    if (!most || !/exceeds allowance/i.test(String(e?.message))) throw e
+    const why = tx.to ? '' : ` Since Glamsterdam, each byte of a contract's code takes ${int(holds('state')!.byte)} gas.`
+    throw new Error(`This needs more than the ${int(most)} gas of a whole block of this node.${why} Start one with a higher block gas limit in the Node panel.`)
+  }))
+  const most = await limit, room = (need * 3n) / 2n
+  return toHex(most && room > most && need <= most ? most : room)
+}
+
+/**
  * Sends from an unlocked account and waits for the receipt. Reverts throw a decoded RevertError.
  * `force` mines the transaction even if it will fail, so the failure can be inspected on chain.
  */
 export async function send(tx: TxRequest, opts: { contract?: Contract; force?: boolean; /** Already given, for this send. */ consent?: Consent } = {}): Promise<RpcReceipt> {
   let hash: Hex
   try {
-    // Estimating first reports a revert without mining it. The headroom covers state that moves
-    // between estimate and inclusion, such as time-based interest.
-    const gas = tx.gas ?? (opts.force ? toHex(5_000_000) : toHex((BigInt(await rpc<Hex>('eth_estimateGas', tx)) * 3n) / 2n))
+    // Estimating first reports a revert without mining it.
+    const gas = tx.gas ?? (opts.force ? toHex(5_000_000) : await enoughGas(tx))
     hash = await call<Hex>('rpc.call', { method: 'eth_sendTransaction', params: [{ ...tx, gas }], ...opts.consent })
   } catch (e) {
     asRevert(e, opts.contract)
@@ -136,7 +153,7 @@ const isWhole = ({ structLogs }: Trace) => {
   return !last || (last.depth === 1 && (!!last.error || /^(STOP|RETURN|REVERT|INVALID|SELFDESTRUCT)$/.test(last.op)))
 }
 
-export const haltReason = (e: string) => e.replace(/^Some\((.*)\)$/, '$1').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()
+const haltReason = (e: string) => e.replace(/^Some\((.*)\)$/, '$1').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()
 
 /** A trace too long to show whole keeps its end if the run failed, or if `end` asks for it, and else its start. */
 async function steps(method: string, params: unknown[], options: object, end?: boolean): Promise<StepTrace> {
@@ -160,15 +177,19 @@ async function steps(method: string, params: unknown[], options: object, end?: b
 /** What the backend reads of one answer. For the end, the node has to write down the whole run first. */
 const MAX_ANSWER = 256 << 20
 /** About how many times as long as the recorded start the whole run is, going by gas. */
-export function partsOf({ gas, structLogs: logs }: Trace): number {
-  // The gas a call hands on is spent in its frame, and counted there.
-  const used = logs.reduce((n, l, i) => n + (logs[i + 1]?.depth > l.depth ? Math.max(0, l.gasCost - logs[i + 1].gas) : l.gasCost), 0)
-  return used ? gas / used : Infinity
+export function partsOf(trace: Trace): number {
+  const used = analyzeTrace(trace, null).at(-1)?.used
+  return used ? trace.gas / used : Infinity
 }
 
-/** Anvil prints these as Rust values: Some(OutOfGas). */
-function readErrors<T extends Trace>(t: T): T {
-  for (const l of t.structLogs) if (l.error) l.error = haltReason(l.error)
+/** Anvil prints errors as Rust values, Some(OutOfGas), and since 1.11 does not name an instruction that the rules do not have. */
+export function readErrors<T extends Trace>(t: T): T {
+  for (const l of t.structLogs) {
+    if (!l.error) continue
+    l.error = haltReason(l.error)
+    const byte = /^opcode 0x([0-9a-f]+) not defined$/i.exec(l.op)?.[1]
+    if (byte) l.op = OPCODES.get(parseInt(byte, 16))?.name ?? `UNKNOWN(0x${byte.padStart(2, '0')})`
+  }
   return t
 }
 

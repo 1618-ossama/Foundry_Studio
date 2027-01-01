@@ -85,10 +85,33 @@ struct RawStep {
     gas: u64,
     #[serde(alias = "gasCost")]
     gas_cost: u64,
+    /// Since Glamsterdam: what the step pays for new state or gets back for it, and what the transaction has apart for that.
+    #[serde(alias = "stateGasCost")]
+    state_gas_cost: Option<i64>,
+    #[serde(alias = "stateGasReservoir")]
+    state_gas_reservoir: Option<u64>,
     depth: u64,
     stack: Vec<String>,
     memory: Option<String>,
     error: Option<String>,
+}
+
+/// Gas left before a step, in its frame and apart for new state.
+fn left(step: &Value) -> i64 {
+    ["gas", "stateGasReservoir"].iter().filter_map(|key| step[key].as_i64()).sum()
+}
+
+/// What a frame has left while the one it called runs. What a call hands on is in its cost; of a creation, only Forge has it there.
+fn kept(step: &Value) -> i64 {
+    let number = |key: &str| step[key].as_i64().unwrap_or(0);
+    let (rest, entered) = (number("gas") - number("gasCost"), number("entered"));
+    let creates = step["op"].as_str().is_some_and(|op| op.starts_with("CREATE"));
+    // A creation hands on all but a 64th of what is left when its account is paid for.
+    if creates && rest >= entered {
+        entered / 63
+    } else {
+        rest.max(0)
+    }
 }
 
 /// The end of a trace, within a budget, and the calls that led there.
@@ -97,7 +120,7 @@ struct Tail {
     /// The calls that entered the frames still open where `steps` begins, with their places in the trace.
     open: Vec<(Value, usize, usize)>,
     /// Gas the outermost frame started with.
-    entry_gas: u64,
+    entry_gas: i64,
     bytes: usize,
     memory: Option<Vec<String>>,
     memory_bytes: usize,
@@ -121,13 +144,20 @@ impl Tail {
     }
 
     fn push(&mut self, s: RawStep) {
-        if self.steps.is_empty() && self.dropped == 0 {
-            self.entry_gas = s.gas;
-        }
         let size = 90 + s.op.len() + s.stack.iter().map(|w| w.len() + 3).sum::<usize>();
         // A REVERT that did what it says is not an error of the opcode.
         let error = s.error.filter(|e| !(s.op == "REVERT" && e == "Revert"));
-        let step = json!({ "pc": s.pc, "op": s.op, "gas": s.gas, "gasCost": s.gas_cost, "depth": s.depth, "stack": s.stack, "error": error });
+        let mut step = json!({ "pc": s.pc, "op": s.op, "gas": s.gas, "gasCost": s.gas_cost, "depth": s.depth, "stack": s.stack, "error": error });
+        for (key, value) in
+            [("stateGasCost", s.state_gas_cost.map(Value::from)), ("stateGasReservoir", s.state_gas_reservoir.map(Value::from))]
+        {
+            if let Some(value) = value.filter(|v| *v != 0) {
+                step[key] = value;
+            }
+        }
+        if self.steps.is_empty() && self.dropped == 0 {
+            self.entry_gas = left(&step);
+        }
         self.steps.push_back((step, size));
         self.bytes += size;
         if let Some(all) = &mut self.memory {
@@ -154,6 +184,9 @@ impl Tail {
         }
         if step["depth"].as_u64() < depth {
             step["entered"] = next["gas"].clone();
+            if let Some(apart) = next.get("stateGasReservoir") {
+                step["apart"] = apart.clone();
+            }
             self.open.push((step, size, self.dropped));
         } else {
             self.bytes -= size;
@@ -165,22 +198,24 @@ impl Tail {
     ///
     /// A step with steps missing before it says how many (`gap`), and each step up to the first of the
     /// end says what gas had been used before it (`usedBefore`): the steps shown no longer add up to it.
+    /// Forge loses count of a call's cost in a frame that has paid for new state, which is then too little here as well.
     fn finish(self) -> (Vec<Value>, bool, usize) {
         let skipped = self.dropped - self.open.len();
         let mut steps = Vec::with_capacity(self.open.len() + self.steps.len());
         let has_memory = self.memory.is_some();
         if self.dropped > 0 {
-            let number = |s: &Value, key: &str| s[key].as_u64().unwrap_or(0);
-            let (mut used, mut entry, mut at) = (0, self.entry_gas, 0);
+            // What the frames further out have left.
+            let (mut waiting, mut at) = (0, 0);
             let mut place = |step: &mut Value, index: usize| {
-                let before = used + entry.saturating_sub(number(step, "gas"));
-                step["usedBefore"] = json!(before);
+                step["usedBefore"] = json!(self.entry_gas - left(step) - waiting);
                 if index > at {
                     step["gap"] = json!(index - at);
                 }
                 at = index + 1;
-                entry = number(step, "entered");
-                used = before + number(step, "gasCost").saturating_sub(entry);
+                if step.get("entered").is_some() {
+                    step["kept"] = json!(kept(step));
+                    waiting += kept(step);
+                }
             };
             for (mut call, _, index) in self.open {
                 place(&mut call, index);
@@ -452,7 +487,7 @@ impl Studio {
         let phases: Vec<Value> =
             dump.phases.iter().map(|c| json!({ "to": c.to, "input": c.input, "failed": !c.success })).collect();
         let mut answer = json!({
-            "first": call.entry_step, "fuzzSeed": p.opts.fuzz_seed, "compiled": p.opts.compiled(&config),
+            "first": call.entry_step, "fuzzSeed": p.opts.fuzz_seed, "compiled": p.opts.compiled(&config), "rules": p.opts.rules(&config),
             "phases": phases, "phase": dump.phase, "contracts": contracts(&dir.0),
             "from": call.from, "to": call.to, "input": call.input, "value": call.value, "gasLimit": call.gas_limit,
             "trace": {
@@ -494,6 +529,8 @@ mod tests {
             op: "ADD".into(),
             gas: 9,
             gas_cost: 3,
+            state_gas_cost: None,
+            state_gas_reservoir: None,
             depth,
             stack: vec!["0x1".into()],
             memory: Some("ab".repeat(memory)),
@@ -507,6 +544,9 @@ mod tests {
         steps: Vec<RawStep>,
         /// Gas left in each open frame.
         left: Vec<u64>,
+        /// Gas apart for new state, and all that was used before each step.
+        apart: u64,
+        used: Vec<i64>,
     }
 
     impl Script {
@@ -515,7 +555,33 @@ mod tests {
             *self.left.last_mut().unwrap() -= cost;
             let mut s = step(pc, depth, 0);
             (s.op, s.gas, s.gas_cost) = (op.into(), gas, cost);
+            s.state_gas_reservoir = Some(self.apart);
+            self.used.push((1 << 40) + APART - (self.left.iter().sum::<u64>() + cost + self.apart) as i64);
             self.steps.push(s);
+        }
+        /// A write to a new slot, or with `back` the undoing of one.
+        fn store(&mut self, back: bool) {
+            self.op("SSTORE", 100);
+            self.steps.last_mut().unwrap().state_gas_cost = Some(if back { -97_920 } else { 97_920 });
+            if back {
+                self.apart += 97_920;
+                return;
+            }
+            let from_gas = 97_920u64.saturating_sub(self.apart);
+            self.apart = self.apart.saturating_sub(97_920);
+            *self.left.last_mut().unwrap() -= from_gas;
+        }
+        /// A creation as nodes record it: its cost does not include what it hands on.
+        fn create(&mut self, inside: impl FnOnce(&mut Self)) {
+            self.op("CREATE", 32_000);
+            let rest = self.left.last_mut().unwrap();
+            let entry = *rest - *rest / 64;
+            *rest -= entry;
+            self.left.push(entry);
+            inside(self);
+            self.op("RETURN", 0);
+            let unspent = self.left.pop().unwrap();
+            *self.left.last_mut().unwrap() += unspent;
         }
         fn work(&mut self, n: usize) {
             (0..n).for_each(|_| self.op("ADD", 3));
@@ -532,17 +598,12 @@ mod tests {
         }
     }
 
+    const APART: i64 = 150_000;
     /// What is left of `script` after trimming it, checked against the whole.
     fn trimmed(script: impl FnOnce(&mut Script), budget: usize) -> (Vec<Value>, usize) {
-        let mut s = Script { left: vec![1 << 40], ..Script::default() };
+        let mut s = Script { left: vec![1 << 40], apart: APART as u64, ..Script::default() };
         script(&mut s);
-        let total = s.steps.len();
-        // Used before each step: what a call forwards and gets back is not used by the call itself.
-        let mut used = vec![0];
-        for (i, step) in s.steps.iter().enumerate() {
-            let entered = s.steps.get(i + 1).filter(|n| n.depth > step.depth).map_or(0, |n| n.gas);
-            used.push(used[i] + step.gas_cost - entered);
-        }
+        let (total, used) = (s.steps.len(), std::mem::take(&mut s.used));
         let mut t = Tail::new(budget, budget);
         s.steps.into_iter().for_each(|s| t.push(s));
         let (steps, memory, skipped) = t.finish();
@@ -555,8 +616,8 @@ mod tests {
             // The gaps are where steps are missing, and as long as what is missing.
             assert_eq!(step["gap"].as_u64().unwrap_or(0) as usize, pc - next, "gap before step {i}");
             next = pc + 1;
-            if let Some(before) = step["usedBefore"].as_u64() {
-                assert_eq!(before, used[pc], "gas used before step {i}");
+            if let Some(before) = step["usedBefore"].as_i64() {
+                assert!((before - used[pc]).abs() <= 1, "gas used before step {i}: {before}, and not {}", used[pc]);
             }
         }
         (steps, skipped)
@@ -615,6 +676,27 @@ mod tests {
         // The four frames close one by one in the end that is kept.
         assert_eq!(steps.last().unwrap()["depth"], 1);
 
+        // Gas for new state, first from what is apart and then from the frame's own, and some of it back.
+        let (steps, _) = trimmed(
+            |s| {
+                s.store(false);
+                s.create(|s| {
+                    s.store(false);
+                    s.store(true);
+                    s.call("CALL", |s| {
+                        s.store(false);
+                        s.work(1000);
+                        s.store(true);
+                    });
+                });
+            },
+            10_000,
+        );
+        assert_eq!(calls(&steps), [("CREATE", 1), ("CALL", 2)]);
+        assert_eq!(steps[0]["kept"], (((1u64 << 40) - 100 - 32_000) / 64));
+        assert_eq!((&steps[0]["stateGasReservoir"], &steps[0]["apart"]), (&json!(APART - 97_920), &json!(APART - 97_920)));
+        assert!(steps.iter().any(|s| s["stateGasCost"] == -97_920));
+
         // A call that returned before the end is not kept, however deep it went.
         let (steps, _) = trimmed(
             |s| {
@@ -631,10 +713,10 @@ mod tests {
     #[test]
     fn a_node_answer_is_read_to_its_end() {
         let answer = r#"{"jsonrpc":"2.0","id":1,"result":{"gas":21009,"failed":true,"returnValue":"0x","structLogs":[
-            {"pc":0,"op":"REVERT","gas":9,"gasCost":0,"depth":1,"stack":["0x0","0x0"],"error":"Some(Revert)"}]}}"#;
+            {"pc":0,"op":"REVERT","gas":9,"gasCost":0,"stateGasCost":-5,"depth":1,"stack":["0x0","0x0"],"error":"Some(Revert)"}]}}"#;
         let shown = serde_json::from_str::<Answer>(answer).unwrap().result.unwrap().shown();
         assert_eq!((shown["failed"].as_bool(), shown["skipped"].as_u64()), (Some(true), Some(0)));
-        assert_eq!(shown["structLogs"][0]["gasCost"], 0);
+        assert_eq!((&shown["structLogs"][0]["gasCost"], &shown["structLogs"][0]["stateGasCost"]), (&json!(0), &json!(-5)));
         // It was asked for without memory, which is not the same as memory that is empty.
         assert_eq!((&shown["memory"], shown["structLogs"][0].get("memory")), (&json!(false), None));
     }

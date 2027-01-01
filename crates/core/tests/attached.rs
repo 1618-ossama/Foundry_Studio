@@ -15,13 +15,32 @@ fn fake(client: &'static str) -> (String, Seen) {
 }
 
 fn changing(client: Arc<Mutex<&'static str>>) -> (String, Seen) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/v2/SECRET", listener.local_addr().unwrap());
     let seen = Seen::default();
     let log = seen.clone();
+    let url = endpoint(move |method, _| {
+        let client = *client.lock().unwrap();
+        match method {
+            "web3_clientVersion" if client.is_empty() => json!({ "error": { "code": -32601, "message": "no" } }),
+            "web3_clientVersion" => json!({ "result": client }),
+            "eth_chainId" => json!({ "result": "0x1" }),
+            "eth_getBlockByNumber" => json!({ "result": null }),
+            _ => {
+                log.lock().unwrap().push(method.to_string());
+                json!({ "result": "0x" })
+            }
+        }
+    });
+    (url, seen)
+}
+
+/// Answers each request with what `answer` gives for its method and parameters.
+fn endpoint(answer: impl Fn(&str, &Value) -> Value + Send + Sync + 'static) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v2/SECRET", listener.local_addr().unwrap());
+    let answer = Arc::new(answer);
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let (log, client) = (log.clone(), client.clone());
+            let answer = answer.clone();
             std::thread::spawn(move || {
                 let mut r = BufReader::new(stream.unwrap());
                 loop {
@@ -41,21 +60,13 @@ fn changing(client: Arc<Mutex<&'static str>>) -> (String, Seen) {
                     let mut body = vec![0; length];
                     r.read_exact(&mut body).unwrap();
                     let q: Value = serde_json::from_slice(&body).unwrap();
-                    let method = q["method"].as_str().unwrap().to_string();
-                    let client = *client.lock().unwrap();
-                    let answer = match method.as_str() {
-                        "web3_clientVersion" if client.is_empty() => json!({ "error": { "code": -32601, "message": "no" } }),
-                        "web3_clientVersion" => json!({ "result": client }),
-                        "eth_chainId" => json!({ "result": "0x1" }),
-                        "eth_getBlockByNumber" => json!({ "result": null }),
-                        _ => {
-                            log.lock().unwrap().push(method);
-                            json!({ "result": "0x" })
-                        }
+                    let one = |q: &Value| {
+                        let mut a = json!({ "jsonrpc": "2.0", "id": q["id"] });
+                        let said = answer(q["method"].as_str().unwrap(), &q["params"]);
+                        a.as_object_mut().unwrap().extend(said.as_object().unwrap().clone());
+                        a
                     };
-                    let mut a = json!({ "jsonrpc": "2.0", "id": q["id"] });
-                    a.as_object_mut().unwrap().extend(answer.as_object().unwrap().clone());
-                    let a = a.to_string();
+                    let a = q.as_array().map_or_else(|| one(&q), |all| all.iter().map(one).collect()).to_string();
                     let head =
                         format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", a.len());
                     if r.get_mut().write_all((head + &a).as_bytes()).is_err() {
@@ -65,7 +76,7 @@ fn changing(client: Arc<Mutex<&'static str>>) -> (String, Seen) {
             });
         }
     });
-    (url, seen)
+    url
 }
 
 fn studio() -> (tempfile::TempDir, Arc<Studio>) {
@@ -222,6 +233,59 @@ fn the_apps_own_nodes_are_never_asked_about() {
     to_extra.extend(["--rpc-url", upstream["url"].as_str().unwrap()]);
     let ran = s.call("tool.run", json!({ "tool": "cast", "args": to_extra })).unwrap();
     assert_eq!(ran["code"], 0, "{ran}");
+}
+
+/// A release of Foundry knows the dates of upgrades only as they were when it was made.
+#[test]
+fn a_fork_runs_under_the_rules_its_chain_has_at_that_block() {
+    const GLAMSTERDAM: u64 = 1_800_974_423;
+    let (_up, upstream) = studio();
+    let node = upstream.call("anvil.start", json!({ "chainId": 1 })).unwrap()["url"].as_str().unwrap().to_string();
+    upstream.call("rpc.call", json!({ "method": "anvil_mine", "params": ["0x3"] })).unwrap();
+    // As a public endpoint would show it: no word of Anvil, and blocks around the upgrade.
+    let url = endpoint(move |method, params| {
+        if method.starts_with("anvil_") || method == "web3_clientVersion" {
+            return json!({ "error": { "code": -32601, "message": "the method does not exist" } });
+        }
+        let ask = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        let mut a: Value = ureq::post(&node).send_json(ask).unwrap().into_json().unwrap();
+        if let Some(block) = a["result"].as_object_mut().filter(|b| b.contains_key("timestamp") && b.contains_key("number")) {
+            let number = u64::from_str_radix(&block["number"].as_str().unwrap()[2..], 16).unwrap();
+            block["timestamp"] = json!(format!("{:#x}", GLAMSTERDAM - 24 + 12 * number));
+        }
+        let key = if a.get("error").is_some() { "error" } else { "result" };
+        json!({ key: a[key] })
+    });
+    let (_dir, s) = studio();
+    let rules = |config: Value| {
+        s.call("anvil.start", config).unwrap();
+        s.call("rpc.call", json!({ "method": "anvil_nodeInfo" })).unwrap()["hardFork"].as_str().unwrap().to_string()
+    };
+    assert_ne!(rules(json!({ "forkUrl": url, "forkBlock": 1 })), "Amsterdam", "the block before the upgrade");
+    assert_eq!(rules(json!({ "forkUrl": url, "forkBlock": 2 })), "Amsterdam", "the first block of the upgrade");
+    assert_eq!(rules(json!({ "forkUrl": url })), "Amsterdam", "the newest block");
+    assert_eq!(rules(json!({ "forkUrl": url, "hardfork": "cancun" })), "Cancun", "what was chosen stays");
+
+    // Tests go by the project, whatever they fork, so that is only said.
+    let said = |of: Value| {
+        let mut p = json!({ "forkUrl": url });
+        p.as_object_mut().unwrap().extend(of.as_object().unwrap().clone());
+        s.call("fork.rules", p).unwrap()
+    };
+    assert_eq!(said(json!({ "evmVersion": "osaka" })), json!({ "chain": "amsterdam", "run": "osaka" }));
+    for same in [json!({ "evmVersion": "osaka", "hardfork": "amsterdam" }), json!({ "evmVersion": "osaka", "forkBlock": 1 })] {
+        assert_eq!(said(same.clone()), Value::Null, "{same}");
+    }
+    // Another Anvil says itself what it runs. Of rules the app has no word for, such as Optimism's, nothing is said.
+    for (chain, run) in [(31338, json!("london")), (10, Value::Null)] {
+        let other = upstream.call("networks.start", json!({ "chainId": chain })).unwrap();
+        assert_eq!(
+            s.call("fork.rules", json!({ "forkUrl": other["url"], "evmVersion": "london" })).unwrap()["run"],
+            run,
+            "{chain}"
+        );
+    }
+    assert_eq!(s.call("fork.rules", json!({ "evmVersion": "london" })).unwrap(), Value::Null);
 }
 
 /// "Do not ask again" was said about one node, not about whatever answers at its address later.

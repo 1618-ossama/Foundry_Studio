@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { BarChart, Meter } from '../components/charts'
 import { Badge, Button, cx, Empty, ErrorBox, Field, KV, Select, Tabs, Toolbar } from '../components/ui'
 import { errText, int } from '../lib/format'
-import { opClass } from '../lib/opcodes'
+import { opClass, opcodesOf } from '../lib/opcodes'
+import { ahead, holds, storing, today, upgradeDate, UPGRADES, type Upgrade } from '../lib/upgrades'
 import { LAB, openPanel, useStore } from '../store'
 import { ROW, VirtualList } from './dbg-list'
 import { creationCode } from './dbg-creation'
@@ -12,7 +13,11 @@ import './Debugger.css'
 import './Opcodes.css'
 
 type Mode = 'runtime' | 'creation' | 'hex'
-const LIMIT = { runtime: 24_576, creation: 49_152 }
+/** The rules of mainnet now, and those that come next there or, if nothing is to come, that were there before. */
+const sides = (): { now: Upgrade; other: Upgrade; when: string } => {
+  const now = today(), next = ahead()
+  return next ? { now, other: next, when: `from ${next.name} on, ${upgradeDate(next)} on mainnet` } : { now, other: UPGRADES[UPGRADES.indexOf(now) - 1], when: `on chains without ${now.name}` }
+}
 
 /** Project and lab contracts may share a name. */
 const idOf = (c: { name: string; lab?: boolean }) => (c.lab ? `lab:${c.name}` : c.name)
@@ -62,6 +67,18 @@ export default function Opcodes() {
   )
 }
 
+/** What an instruction costs on mainnet now and, if that is different, on the other side of the nearest upgrade. */
+function Price({ op }: { op: string }) {
+  const { now, other, when } = useMemo(sides, [])
+  const of = (u: Upgrade) => {
+    const o = opcodesOf(u).find((x) => x.name === op)
+    return o ? `${int(o.gas)}${o.more ? `; ${o.more}` : ''}` : undefined
+  }
+  const [a, b] = [of(now), of(other)]
+  if (!a) return <>{b} {when}</>
+  return <>{a}{a !== b && <small className="muted ops-other">{b ? `${b}, ${when}` : `Not ${when}`}</small>}</>
+}
+
 function Listing({ p, mode, contract }: { p: Program; mode: Mode; contract?: (typeof LAB)[number] }) {
   const [sel, setSel] = useState(0)
   const count = p.instructions.length
@@ -88,14 +105,19 @@ function Listing({ p, mode, contract }: { p: Program; mode: Mode; contract?: (ty
   }
 
   const source = contract && (mode === 'runtime' ? contract : mode === 'creation' ? creationCode(contract) : undefined)
-  const limit = mode === 'creation' ? LIMIT.creation : LIMIT.runtime
+  const { now, other, when } = useMemo(sides, [])
+  const key = mode === 'creation' ? 'init' : 'code'
+  const limit = holds(key, now)!, otherLimit = holds(key, other)!
   const over = p.bytes > limit
+  const cost = (u: Upgrade) => int(storing(p.bytes, u)[0])
   return (
     <>
       <div className="ops-size">
         <span><strong>{int(p.bytes)}</strong> of {int(limit)} bytes ({((p.bytes / limit) * 100).toFixed(1)}% of the {mode === 'creation' ? 'init code' : 'deployed code'} limit)</span>
         <div className="ops-meter"><Meter label="Code size against the limit" value={p.bytes / limit} tone={over ? 'critical' : p.bytes > limit * 0.85 ? 'warning' : undefined} /></div>
-        {over && <Badge tone="critical">Too large to deploy</Badge>}
+        {over && <Badge tone="critical">{p.bytes <= otherLimit ? `Too large to deploy before ${other.name}` : 'Too large to deploy'}</Badge>}
+        {otherLimit !== limit && <span className="muted">The limit is {int(otherLimit)} {when}</span>}
+        {mode === 'runtime' && <span className="muted" title={`Gas for storing the code when it is deployed, and ${when}`}>{cost(now)} gas to store{cost(other) !== cost(now) && `, ${cost(other)} ${when.split(',')[0]}`}</span>}
         <span className="muted">{int(count)} instructions</span>
         <span className="muted">{p.metadata ? `${p.metadata.bytes} bytes of metadata${p.metadata.solc ? `, solc ${p.metadata.solc}` : ''}, not decoded` : 'No metadata trailer'}</span>
       </div>
@@ -112,7 +134,7 @@ function Listing({ p, mode, contract }: { p: Program; mode: Mode; contract?: (ty
                 return (
                   <div key={n} className={cx('ops-row', n === sel && 'on')} style={{ height: ROW }} aria-current={n === sel} onClick={() => select(n)} title={i.info?.doc}>
                     <span className="dbg-pc">{i.pc}</span>
-                    <span className="ellipsis"><b className={`dbg-c-${opClass(i.op)}`}>{i.op}</b>{i.data && <em>{i.data}</em>}</span>
+                    <span className="ellipsis"><b className={`dbg-c-${opClass(i.op)}`}>{i.op}</b>{i.data && <em>{i.items?.join(' ') ?? i.data}</em>}</span>
                     <span className="ellipsis">
                       {known && <span className="ops-sel">{known.kind === 'error' ? 'error ' : ''}{known.signature}</span>}
                       {t && <button type="button" tabIndex={-1} className="dbg-link" onClick={(e) => { e.stopPropagation(); select(t.index) }}>{t.jumps ? 'jumps to' : 'label'} {t.pc}</button>}
@@ -129,12 +151,13 @@ function Listing({ p, mode, contract }: { p: Program; mode: Mode; contract?: (ty
             <>
               <div className="ops-doc">
                 <h3 className="mono">{ins.op} <span className="muted">at pc {ins.pc} (0x{ins.pc.toString(16)})</span></h3>
-                <p>{ins.info?.doc ?? 'Not an assigned opcode. If executed it aborts; it is usually data embedded after the code.'}</p>
+                <p>{ins.info?.doc ?? (ins.op.startsWith('INVALID_') ? 'The next byte may not follow this instruction, so it is not valid and aborts if executed. The byte is an instruction of its own.' : 'Not an assigned opcode. If executed it aborts; it is usually data embedded after the code.')}</p>
                 {ins.info && <KV rows={[
                   ['Takes (top first)', ins.info.inputs.join(', ') || 'nothing'],
                   ['Puts back', ins.info.outputs.join(', ') || 'nothing'],
-                  ['Base gas', int(ins.info.gas)],
-                  ...(ins.data ? [['Immediate', `${ins.data} = ${BigInt(ins.data.padEnd(3, '0'))}`] as [string, string]] : []),
+                  ['Base gas', <Price key="p" op={ins.op} />],
+                  ...(ins.items ? [[ins.items.length > 1 ? 'Stack items' : 'Stack item', ins.op === 'DUPN' ? ins.items[0] : ins.op === 'SWAPN' ? `1 and ${ins.items[0] + 1}` : `${ins.items[0] + 1} and ${ins.items[1] + 1}`] as [string, ReactNode]] : []),
+                  ...(ins.data && !ins.items ? [['Immediate', `${ins.data} = ${BigInt(ins.data.padEnd(3, '0'))}`] as [string, string]] : []),
                 ]} />}
               </div>
               <div className="grow ops-src">

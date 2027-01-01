@@ -173,12 +173,25 @@ impl Studio {
         let (bin, _) = self.resolve_tool("anvil")?;
         self.anvil_stop()?;
         let port = free_port(cfg.port)?;
+        // Asked while Anvil starts. It knows the dates of upgrades only as of its release.
+        let rules = cfg.fork_url.clone().filter(|u| !u.is_empty() && cfg.hardfork.as_deref().unwrap_or_default().is_empty());
+        let rules = rules.map(|url| std::thread::spawn(move || fork::rules_at(&url, cfg.fork_block)));
         let mut starting = Starting::spawn(&bin, &cfg, port, self.scratch_dir())?;
         // Registered before it is ready, so that a stop, another start or quitting can end it.
         let child = starting.child.take();
         terminate(std::mem::replace(&mut *self.anvil.lock().unwrap(), Node::starting(child)))?;
-        self.await_ready(None, starting, cfg)?;
+        self.await_ready(None, starting, cfg.clone())?;
+        if let Some(rules) = rules.and_then(|r| r.join().ok()?).filter(|r| self.runs_older(r)) {
+            self.emit("anvil:log", json!({ "line": format!("— This Anvil does not know that the forked chain has the rules of {rules}. Starting again with them. —") }));
+            return self.try_start(AnvilConfig { hardfork: Some(rules), ..cfg });
+        }
         self.node_changed()
+    }
+
+    fn runs_older(&self, rules: &str) -> bool {
+        let url = self.anvil.lock().unwrap().url();
+        let info = url.and_then(|u| rpc::request(&u, "anvil_nodeInfo", Value::Null, Duration::from_secs(5)).ok());
+        info.as_ref().and_then(|i| i["hardFork"].as_str()).is_some_and(|runs| fork::older(runs, rules))
     }
 
     /// Runs `f` on the main node (`None`) or an extra one; `None` if that one is gone.

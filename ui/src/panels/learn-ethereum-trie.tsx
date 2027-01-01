@@ -168,7 +168,8 @@ const StorageView: LabView = ({ values, onResult }) => {
     let address = contract
     // The chain may have been restarted or reverted since.
     if (!address || (await rpc<Hex>('eth_getStorageAt', address, '0x0', 'latest')) === `0x${'0'.repeat(64)}`) {
-      const receipt = await receiptOf(await rpc<Hex>('eth_sendTransaction', { from: signer(), data: WRITER, gas: toHex(1_000_000) }))
+      const receipt = await receiptOf(await rpc<Hex>('eth_sendTransaction', { from: signer(), data: WRITER, gas: toHex(5_000_000) }))
+      if (receipt.status === '0x0') throw new Error('The contract could not be created.')
       address = getAddress(receipt.contractAddress!)
       setContract(address)
     }

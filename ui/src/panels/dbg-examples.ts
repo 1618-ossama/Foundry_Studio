@@ -45,6 +45,16 @@ DUP1 SLOAD
 PUSH 100 ADD
 SWAP1 SSTORE
 STOP` },
+  { name: 'Deep in the stack (Glamsterdam)', asm: `; DUPN and SWAPN reach past DUP16 and SWAP16.
+; They need the hardfork amsterdam: choose it in the Node panel.
+PUSH 1  PUSH 2  PUSH 3  PUSH 4  PUSH 5  PUSH 6
+PUSH 7  PUSH 8  PUSH 9  PUSH 10 PUSH 11 PUSH 12
+PUSH 13 PUSH 14 PUSH 15 PUSH 16 PUSH 17 PUSH 18
+DUPN 18        ; a copy of the 1 at the bottom
+SWAPN 17       ; exchanged with the 2 above it
+EXCHANGE 1 2   ; 18 and 17, below the top
+PUSH 0 MSTORE
+PUSH 32 PUSH 0 RETURN` },
   { name: 'Revert', asm: `; a write that is undone because the call reverts
 PUSH 1  PUSH 0  SSTORE
 CALLVALUE  @paid  JUMPI
@@ -60,7 +70,7 @@ export function asmLines(src: string): number[] {
   const out: number[] = []
   for (let i = 0; i < tokens.length; i++) {
     out.push(tokens[i].line)
-    if (/^push([1-9]\d*)?$/i.test(tokens[i].t)) i++
+    i += /^(push([1-9]\d*)?|dupn|swapn)$/i.test(tokens[i].t) ? 1 : /^exchange$/i.test(tokens[i].t) ? 2 : 0
   }
   return out
 }
