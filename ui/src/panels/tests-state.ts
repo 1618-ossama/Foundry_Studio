@@ -39,7 +39,7 @@ export interface MutationResult {
   /** Missing if forge's own records could not be read. */
   lines: { file: string; line: number; caught: number; survived: number }[] | null
 }
-export interface Mutation { file: string; running: boolean; result?: MutationResult; /** As it was when the run started. */ source?: string; filtered?: boolean; error?: { message: string; detail?: string } }
+export interface Mutation { file: string; running: boolean; result?: MutationResult; /** As it was when the run started. */ source?: string; filtered?: boolean; /** Compiled with Solar. */ solar?: boolean; /** The result is only about what has changed since this version. */ since?: string; error?: { message: string; detail?: string } }
 
 export interface Solver { name: string; path: string; version: string }
 export interface SymbolicForm { solver: string; timeout: string; maxPaths: string; loopBound: string; /** Calls per invariant sequence. */ invariantDepth: string }
@@ -57,18 +57,22 @@ interface State {
   selected: string | null
   sweep: Sweep | null
   mutation: Mutation | null
+  /** The file that another panel asks to mutate. */
+  toMutate: string | null
+  /** Compile mutants with Solar. */
+  solar: boolean
   symbolic: SymbolicRun | null
   symbolicForm: SymbolicForm
   /** A campaign with a corpus, or Medusa or Echidna, is running; their own state is elsewhere. */
   campaigning: boolean
 }
-export const useTests = create<State>(() => ({ root: null, view: 'results', form: EMPTY, running: null, stopping: false, error: null, selected: null, sweep: null, mutation: null, symbolic: null, symbolicForm: { solver: '', timeout: '', maxPaths: '', loopBound: '', invariantDepth: '' }, campaigning: false }))
+export const useTests = create<State>(() => ({ root: null, view: 'results', form: EMPTY, running: null, stopping: false, error: null, selected: null, sweep: null, mutation: null, toMutate: null, solar: false, symbolic: null, symbolicForm: { solver: '', timeout: '', maxPaths: '', loopBound: '', invariantDepth: '' }, campaigning: false }))
 const put = useTests.setState
 /** Something of this panel is running. Only one thing does at a time. */
 export const isBusy = (s: State) => !!s.running || !!s.sweep?.running || !!s.mutation?.running || !!s.symbolic?.running || s.campaigning
 
 export const resetFor = (root: string | null) => {
-  if (useTests.getState().root !== root) put({ root, form: { ...useTests.getState().form, matchTest: '', matchContract: '', matchPath: '' }, running: null, error: null, selected: null, sweep: null, mutation: null, symbolic: null })
+  if (useTests.getState().root !== root) put({ root, form: { ...useTests.getState().form, matchTest: '', matchContract: '', matchPath: '' }, running: null, error: null, selected: null, sweep: null, mutation: null, toMutate: null, symbolic: null })
 }
 
 /** The `forge.test` options of the current form, leaving out blanks. */
@@ -154,14 +158,14 @@ export function testOpts(form: Form) {
   return rest
 }
 
-export async function mutate(file: string, timeout?: number) {
+export async function mutate(file: string, solar = false) {
   const root = get().project?.root
   const opts = testOpts(useTests.getState().form)
   const finish = (m: Partial<Mutation>) => get().project?.root === root && put((s) => ({ mutation: s.mutation && { ...s.mutation, ...m, running: false }, stopping: false }))
-  put({ mutation: { file, running: true, filtered: ['matchTest', 'matchContract', 'matchPath'].some((k) => k in opts) }, stopping: false })
+  put({ mutation: { file, running: true, solar, filtered: ['matchTest', 'matchContract', 'matchPath'].some((k) => k in opts) }, stopping: false })
   try {
     const source = await call<string>('project.read', { path: file })
-    finish({ source, result: await call<MutationResult>('forge.mutate', { ...opts, files: [file], timeout }) })
+    finish({ source, result: await call<MutationResult>('forge.mutate', { ...opts, files: [file], solar }) })
   } catch (e) {
     finish(useTests.getState().stopping ? {} : { error: { message: errText(e), detail: (e as { detail?: string }).detail } })
   }

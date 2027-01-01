@@ -3,14 +3,15 @@ import { create as store } from 'zustand'
 import { call } from '../backend'
 import { errText } from '../lib/format'
 import { places, type Places } from '../lib/solidity'
-import { beforeLeaving, get, openPanel, toast, useStore } from '../store'
-import { create, decisions, FILE, inScopeHashes, nextId, originOf, outcome, parse, placed, print, rating, template, type Audit, type Base, type Issue, type Placed, type Proof, type Surface } from './audit-model'
+import { beforeLeaving, build, get, openPanel, toast, useStore } from '../store'
+import { keep, parseKept, type Kept } from './audit-changes'
+import { create, decisions, FILE, inScopeHashes, nextId, nextRemark, originOf, outcome, parse, placed, print, ran, rating, template, type Audit, type Base, type Issue, type Placed, type Proof, type Remark, type Surface } from './audit-model'
 import type { Facts } from './audit-report'
 import { ownFile, scanned, useScan } from './scan-state'
 import { explained } from './sec-lints'
 import type { Finding as Scanned } from './sec-merge'
 import type { CoverageRun, FileCoverage } from './cov-model'
-import { allTests, escapeRegex, parseResult } from './tests-model'
+import { allTests, escapeGlob, escapeRegex, parseResult } from './tests-model'
 import { testOpts, useTests } from './tests-state'
 
 interface State {
@@ -20,19 +21,26 @@ interface State {
   /** As last read or written, to notice changes made elsewhere. */
   text: string | null
   error: string | null
-  /** By issue, where its code is now. */
+  /** By issue and by remark, where its code is now. */
   places: Record<string, Placed>
   /** Evidence is gathered anew in each session: it describes the code as it is. */
   surface?: Surface[]
   sources?: Record<string, string>
   coverage?: FileCoverage[]
+  /** The sources as they are, and the version they are compared with: null if none is kept. Read when something shows them. */
+  texts?: Record<string, string>
+  kept?: Kept | null
+  keptError?: string
+  /** The commit that is checked out, if there is one. */
+  commit?: string | null
+  proving: boolean
   problems: string[]
   gathering: string | null
   /** What the Findings tab shows: the id of an issue, or the key of something a scanner reports. */
   selected: string | null
-  tab: 'scope' | 'surface' | 'checklist' | 'findings' | 'report'
+  tab: 'scope' | 'surface' | 'reading' | 'checklist' | 'findings' | 'changes' | 'report'
 }
-const EMPTY: State = { root: null, loading: false, audit: null, text: null, error: null, places: {}, surface: undefined, sources: undefined, coverage: undefined, problems: [], gathering: null, selected: null, tab: 'scope' }
+const EMPTY: State = { root: null, loading: false, audit: null, text: null, error: null, places: {}, surface: undefined, sources: undefined, coverage: undefined, texts: undefined, kept: undefined, keptError: undefined, commit: undefined, proving: false, problems: [], gathering: null, selected: null, tab: 'scope' }
 export const useAudit = store<State>(() => EMPTY)
 const put = useAudit.setState
 const now = useAudit.getState
@@ -53,10 +61,10 @@ function fileOf(path: string): Promise<Places | null> {
   return texts.files.get(path)!
 }
 let following = 0
-/** Finds the code of every issue again. */
+/** Finds the code of every issue and remark again. */
 async function follow() {
   const mine = ++following, { root, audit } = now()
-  const found = await Promise.all((audit?.issues ?? []).map(async (i) => [i.id, i.file && i.line ? placed(i, await fileOf(i.file)) : undefined] as const))
+  const found = await Promise.all([...(audit?.issues ?? []), ...(audit?.remarks ?? [])].map(async (i) => [i.id, i.file && i.line ? placed(i, await fileOf(i.file)) : undefined] as const))
   if (mine === following && now().root === root) put({ places: Object.fromEntries(found.flatMap(([id, at]) => (at ? [[id, at]] : []))) })
 }
 
@@ -104,7 +112,9 @@ export function change(f: (a: Audit) => Audit) {
 export async function begin() {
   const project = get().project
   if (!project || now().audit || now().error) return
-  put({ audit: create(project.name, Date.now()), text: null })
+  const commit = await call<string | null>('audit.commit').catch(() => null)
+  if (get().project?.root !== project.root || now().audit) return
+  put({ audit: { ...create(project.name, Date.now()), commit: commit ?? '' }, text: null })
   change((a) => a)
   await writing
   ownFile()
@@ -140,6 +150,83 @@ export async function addIssue(p: Partial<Issue>, show = true): Promise<string |
   put({ selected: id, tab: 'findings' })
   if (show) openPanel('audit')
   return id
+}
+
+// ---- reading ----
+
+/** Notes what has been read, and the code it had then; without that, that it has not. */
+export const markRead = (pieces: { key: string; of: string }[], yes: boolean) => change((a) => {
+  const read = { ...a.read }
+  for (const { key, of } of pieces) if (yes) read[key] = of; else delete read[key]
+  return { ...a, read }
+})
+
+export function addRemark(r: Omit<Remark, 'id'>): string {
+  const id = nextRemark(now().audit!.remarks)
+  change((a) => ({ ...a, remarks: [...a.remarks, { id, ...r }] }))
+  return id
+}
+export const patchRemark = (id: string, p: Partial<Remark>) => change((a) => ({ ...a, remarks: a.remarks.map((r) => (r.id === id ? { ...r, ...p } : r)) }))
+export const removeRemark = (id: string) => change((a) => ({ ...a, remarks: a.remarks.filter((r) => r.id !== id) }))
+/** Says of a remark that it holds for the code as it is now. */
+export async function confirmRemark(r: Remark) {
+  const root = now().root, line = now().places[r.id]?.line ?? r.line
+  const anchor = (await fileOf(r.file))?.anchor(line)
+  if (now().root === root) patchRemark(r.id, { line, anchor })
+}
+/** What was noted turns out to be a flaw. */
+export async function promote(r: Remark) {
+  const title = r.text.trim().split('\n')[0].slice(0, 300), line = now().places[r.id]?.line ?? r.line
+  const id = await addIssue({ title, description: [r.text.trim(), r.answer?.trim()].filter(Boolean).join('\n\n'), file: r.file, line, anchor: r.anchor }, false)
+  if (!id) return
+  removeRemark(r.id)
+  openPanel('audit')
+}
+
+// ---- versions of the code ----
+
+let reading = 0
+/** Reads the sources as they are and the version they are compared with. */
+export async function readVersions() {
+  const { root, audit } = now(), mine = ++reading
+  if (!root || !audit) return
+  const files = [...new Set(audit.scope.map((id) => id.slice(0, id.lastIndexOf(':'))))]
+  const [texts, kept] = await Promise.all([call<Record<string, string>>('audit.texts', { files }), call<string | null>('audit.kept')])
+  if (mine !== reading || now().root !== root) return
+  try {
+    put({ texts, kept: kept === null ? null : parseKept(kept), keptError: undefined })
+  } catch (e) {
+    put({ texts, kept: null, keptError: errText(e) })
+  }
+}
+async function save(root: string, kept: Kept | null) {
+  await call('audit.save', { root, kept: true, text: kept ? `${JSON.stringify(kept, null, 1)}\n` : '' })
+  ownFile()
+  if (now().root === root) put({ kept, keptError: undefined })
+}
+/** Keeps the sources as they are, with the storage layout and interface that the compiler gives them. */
+export async function keepThis(label: string) {
+  const { root } = now()
+  if (!root) return
+  const built = await build()
+  await readVersions()
+  if (now().root !== root || !now().texts) return
+  await save(root, keep(label, now().texts!, built ? get().contracts : [], Date.now()))
+  if (!built) toast('note', 'The sources are kept. There is no build of them, so their storage layout and interface are not.')
+}
+/** Takes an earlier version from a folder. It is not built there, so only its sources are known. */
+export async function keepFolder(from: string) {
+  const { root } = now()
+  if (!root) return
+  const files = await call<Record<string, string>>('audit.texts', { from })
+  if (now().root === root) await save(root, keep(from.replace(/\/+$/, '').split('/').pop() || from, files, [], Date.now()))
+}
+export const forgetKept = async () => { const { root } = now(); if (root) await save(root, null) }
+
+export async function readCommit() {
+  const { root } = now()
+  const commit = await call<string | null>('audit.commit').catch(() => null)
+  if (root && now().root === root) put({ commit })
 }
 
 /** Takes up what a scanner reports: as a finding, or as no flaw, which keeps it out of the report. Said again of code that has changed, it holds for the code as it is now. */
@@ -254,20 +341,34 @@ export async function reportFacts(proofs: string[], used: string[]): Promise<Fac
   }
 }
 
-/** Runs the proof, and remembers which sources it ran against. */
-export async function runProof(id: string) {
-  const { root } = now()
-  const proof = now().audit?.issues.find((i) => i.id === id)?.proof
-  if (!proof || !root) return
-  const sources = await call<Record<string, string>>('audit.sources')
-  const { matchTest: _t, matchContract: _c, matchPath: _p, ...conditions } = testOpts(useTests.getState().form) as Record<string, unknown>
-  const result = await call<Record<string, any>>('forge.test', { ...conditions, matchPath: proof.path, matchContract: `^${escapeRegex(proof.contract)}$`, matchTest: `^${escapeRegex(proof.test)}\\(` })
-  if (now().root !== root) return
-  const test = allTests(parseResult(result)).find((t) => t.fn === proof.test || t.kind === 'setup')
-  const { audit } = now()
-  if (!audit) return
-  put({ sources })
-  patchIssue(id, { proof: { ...proof, last: { ...outcome(proof, test), at: Date.now(), sources: inScopeHashes(audit, sources) } } })
+/** Runs these proofs, or all of them, at once, and remembers which sources they ran against. */
+export async function runProofs(ids?: string[]) {
+  const { root, audit } = now()
+  const proofs = (audit?.issues ?? []).flatMap((i) => (i.proof && (ids ? ids.includes(i.id) : i.status !== 'rejected') ? [{ id: i.id, ...i.proof }] : []))
+  if (!root || !proofs.length || now().proving) return
+  put({ proving: true })
+  try {
+    const sources = await call<Record<string, string>>('audit.sources')
+    const any = (names: string[], escape: (s: string) => string) => [...new Set(names)].map(escape)
+    const paths = any(proofs.map((p) => p.path), (p) => escapeGlob(p).replace(/,/g, '\\,'))
+    const { matchTest: _t, matchContract: _c, matchPath: _p, ...conditions } = testOpts(useTests.getState().form) as Record<string, unknown>
+    const result = await call<Record<string, any>>('forge.test', {
+      ...conditions, matchPath: paths.length > 1 ? `{${paths.join(',')}}` : paths[0],
+      matchContract: `^(${any(proofs.map((p) => p.contract), escapeRegex).join('|')})$`, matchTest: `^(${any(proofs.map((p) => p.test), escapeRegex).join('|')})\\(`,
+    })
+    if (now().root !== root) return
+    const tests = allTests(parseResult(result)), at = Date.now()
+    put({ sources })
+    change((a) => ({ ...a, issues: a.issues.map((i) => {
+      const p = proofs.find((p) => p.id === i.id)
+      // Another test may have taken its place meanwhile.
+      if (!p || !i.proof || p.path !== i.proof.path || p.contract !== i.proof.contract || p.test !== i.proof.test || p.shows !== i.proof.shows) return i
+      const test = tests.find((t) => t.path === p.path && t.contract === p.contract && (t.fn === p.test || t.kind === 'setup'))
+      return { ...i, proof: ran(i.proof, { ...outcome(i.proof, test), at, sources: inScopeHashes(a, sources) }) }
+    }) }))
+  } finally {
+    if (now().root === root) put({ proving: false })
+  }
 }
 
 /** Fields that hold text their owner has not been given yet. */

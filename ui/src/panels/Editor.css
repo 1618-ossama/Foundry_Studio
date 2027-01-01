@@ -22,3 +22,6 @@
 .edt-mark.edt-failed { color: var(--critical-text) !important; }
 .edt-mark.edt-nothing { color: var(--serious) !important; }
 .edt-mark.edt-off { opacity: .4; cursor: default; }
+.edt-mark.edt-asked { color: var(--serious) !important; }
+.edt-read, .edt-reread { width: 3px !important; margin-left: 3px; background: var(--good-text); } .edt-reread { background: var(--serious); }
+.edt-remark { width: min(460px, 60vw); max-height: 320px; overflow: auto; padding: 10px 12px; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 24px rgb(0 0 0 / .28); font: 13px/1.5 var(--sans, system-ui); z-index: 20; }

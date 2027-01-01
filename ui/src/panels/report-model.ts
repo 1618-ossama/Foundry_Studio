@@ -28,8 +28,8 @@ export function testReport({ at, label, ms, opts, result }: TestRun) {
 }
 
 /** `equivalent` are the survivors the user has marked. */
-export const mutationReport = ({ file, filtered, result }: Mutation, equivalent: Survivor[]) => ({
-  format: 'foundry-studio/mutation', version: 1, file, filteredTests: !!filtered, ...result!,
+export const mutationReport = ({ file, filtered, solar, since, result }: Mutation, equivalent: Survivor[]) => ({
+  format: 'foundry-studio/mutation', version: 1, file, filteredTests: !!filtered, ...(solar && { compiler: 'solar' }), ...(since !== undefined && { changedSince: since }), ...result!,
   survivors: result!.survivors.map((s) => (equivalent.includes(s) ? { ...s, equivalent: true } : s)),
 })
 

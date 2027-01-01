@@ -24,7 +24,7 @@ export interface Block {
   blocks: Block[]
 }
 
-/** The parameters' types: `uint256 a, Key memory k` as `uint256,Key`. */
+/** The parameters' types: `uint256 a, Key memory k` as `uint256,Key`. An `address payable` is an address to everyone else. */
 function types(params: string) {
   const out = ['']
   let depth = 0
@@ -34,7 +34,7 @@ function types(params: string) {
     if (c === ',' && !depth) out.push('')
     else out[out.length - 1] += c
   }
-  return out.map((p) => tight(p.replace(/\b(memory|storage|calldata)\b/g, ' ').trim().replace(/(\S)\s+[A-Za-z_$][\w$]*$/, '$1'))).join(',')
+  return out.map((p) => tight(p.replace(/\b(memory|storage|calldata|payable)\b/g, ' ').trim().replace(/(\S)\s+[A-Za-z_$][\w$]*$/, '$1'))).join(',')
 }
 
 /** The contracts and free functions of a file, in order. */
@@ -143,6 +143,40 @@ export function mustReach(text: string, f: Block): number | undefined {
   return src.slice(0, last).split('\n').length
 }
 
+const hashOf = (s: string) => bytesToHex(sha256(utf8ToBytes(s))).slice(0, 16)
+
+/** A piece of a file that is read and judged as a whole. */
+export interface Unit {
+  /** `Pool.borrow(uint256)`; `Pool` for what the contract declares besides its functions; nothing for what is outside of all. */
+  id: string
+  kind: Block['kind'] | 'rest'
+  line: number
+  endLine: number
+  /** As an `Anchor` has it: the code without comments and spaces. */
+  of: string
+  text: string
+}
+/** Everything in a file is in one of these, and only in one. An interface is one, as nothing in it runs. */
+export function units(text: string): Unit[] {
+  const plain = blank(text, true)
+  const unit = (id: string, kind: Unit['kind'], b: Pick<Block, 'line' | 'endLine'>, parts: [number, number][]): Unit => {
+    const of = (s: string) => parts.map(([from, to]) => s.slice(from, to)).join('')
+    // So that the first line is as far in as the others.
+    const indent = /[ \t]*$/.exec(text.slice(0, parts[0][0]))![0]
+    return { id, kind, line: b.line, endLine: b.endLine, of: hashOf(tight(of(plain))), text: (indent + of(text)).replace(/\n[ \t]*(?=\n[ \t]*\n)/g, '').trimEnd() }
+  }
+  /** What is left between `from` and `to` without these blocks. */
+  const between = (from: number, to: number, blocks: Block[]) => [...blocks.map((b, k): [number, number] => [k ? blocks[k - 1].end : from, b.start]), [blocks.at(-1)?.end ?? from, to] as [number, number]]
+  const top = outline(text)
+  const out = top.flatMap((b) => {
+    if (b.kind === 'function') return b.body === undefined ? [] : [unit(b.name, b.kind, b, [[b.start, b.end]])]
+    const inner = b.kind === 'interface' ? [] : b.blocks.filter((f) => f.body !== undefined)
+    return [unit(b.name, b.kind === 'interface' ? b.kind : 'rest', b, between(b.start, b.end, inner)), ...inner.map((f) => unit(`${b.name}.${f.name}`, f.kind, f, [[f.start, f.end]]))]
+  })
+  const outside = unit('', 'rest', { line: 1, endLine: text.split('\n').length }, between(0, text.length, top.filter((b) => b.kind !== 'function' || b.body !== undefined)))
+  return outside.text.trim() ? [outside, ...out] : out
+}
+
 /** The code that something is about, by which its place is found again after an edit. */
 export interface Anchor {
   /** The function it is in, such as `Vault.withdraw(uint256)`; else the contract; else nothing. */
@@ -163,7 +197,6 @@ const LONGEST = 300
 /** Names places in a text by the code that is there, and finds them again in another version of it. */
 export function places(text: string) {
   const plain = blank(text, true), lines = plain.split('\n'), raw = text.split('\n'), blocks = outline(text)
-  const hash = (s: string) => bytesToHex(sha256(utf8ToBytes(s))).slice(0, 16)
   const on = (list: Block[], n: number) => list.find((b) => n >= b.line && n <= b.endLine)
   const where = lines.map((_, k) => {
     const outer = on(blocks, k + 1), inner = outer && on(outer.blocks, k + 1)
@@ -174,8 +207,8 @@ export function places(text: string) {
   const hashes = new Map<Block, string>()
   const of = (k: number) => {
     const { block } = where[k]
-    if (!block) return hash(code[k])
-    if (!hashes.has(block)) hashes.set(block, hash(tight(plain.slice(block.start, block.end))))
+    if (!block) return hashOf(code[k])
+    if (!hashes.has(block)) hashes.set(block, hashOf(tight(plain.slice(block.start, block.end))))
     return hashes.get(block)!
   }
   const alike = (a: Pick<Anchor, 'in' | 'code'>) => lines.flatMap((_, k) => (where[k].in === a.in && code[k] === a.code ? [k] : []))

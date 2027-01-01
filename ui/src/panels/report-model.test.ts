@@ -25,5 +25,6 @@ describe('saved reports', () => {
     expect(stamp(new Date(2026, 0, 2, 3, 4, 5))).toBe('2026-01-02_03-04-05')
     const result = { summary: { total: 1 }, survivors: [], lines: null }
     expect(mutationReport({ file: 'src/A.sol', running: false, source: 'contract', result: result as never }, [])).toEqual({ format: 'foundry-studio/mutation', version: 1, file: 'src/A.sol', filteredTests: false, ...result })
+    expect(mutationReport({ file: 'src/A.sol', running: false, solar: true, since: 'v1', result: result as never }, [])).toMatchObject({ compiler: 'solar', changedSince: 'v1' })
   })
 })

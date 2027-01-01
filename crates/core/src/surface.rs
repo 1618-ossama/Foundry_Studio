@@ -128,6 +128,8 @@ struct Facts {
     late_writes: BTreeSet<String>,
     calls: Vec<Value>,
     flags: BTreeSet<&'static str>,
+    /// Functions and modifiers that run.
+    reach: BTreeSet<Place>,
     /// An outside contract has had control.
     handed_over: bool,
 }
@@ -624,6 +626,7 @@ impl<'a> Walk<'a> {
     fn run(&mut self, id: Id, f: &Value, mut scope: Scope) {
         let branches = self.branches;
         self.stack.push(id);
+        self.facts.reach.insert(self.source(f).1);
         // Modifiers run up to `_` first. What follows it runs last, but rarely matters here.
         for m in list(f, "modifiers") {
             if let Some(d) = reference(&m["modifierName"])
@@ -821,6 +824,7 @@ fn surface(trees: &Trees) -> Vec<Value> {
                         "guards": facts.guards.iter().map(|(t, g, m)| json!({ "text": t, "how": g.name(), "means": m })).collect::<Vec<_>>(),
                         "writes": facts.writes.iter().map(|(n, (f, l))| json!({ "name": n, "file": f, "line": l })).collect::<Vec<_>>(),
                         "lateWrites": facts.late_writes, "calls": facts.calls, "flags": facts.flags,
+                        "reach": facts.reach.iter().filter(|(f, _)| !is_dependency(f)).map(|(f, l)| format!("{f}:{l}")).collect::<Vec<_>>(),
                     }));
                 }
             }

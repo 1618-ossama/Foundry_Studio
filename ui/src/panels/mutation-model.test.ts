@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { advice, byLine, change, functionAround, identity, scoreWithout } from './mutation-model'
+import { advice, byLine, change, functionAround, identity, scoreWithout, within } from './mutation-model'
 
 describe('mutation model', () => {
   it('finds what a mutant changed, in whole operators', () => {
@@ -22,6 +22,14 @@ describe('mutation model', () => {
     expect(of('totalDeposits -= amount', '0')).toMatch(/never checked/)
     expect(of('a += b', 'a ^= b')).toMatch(/other numbers/)
     expect(of('delete n', '')).toMatch(/cleared/)
+  })
+  it('counts for some of the lines alone', () => {
+    const s = (line: number) => ({ file: 'a', line, column: 1, original: 'x', mutant: 'y' })
+    const all = { survivors: [s(2), s(9)], lines: [{ file: 'a', line: 2, caught: 3, survived: 1 }, { file: 'a', line: 9, caught: 0, survived: 1 }], summary: { total: 6, killed: 3, survived: 2, invalid: 1, skipped: 0, timed_out: 0, mutation_score: 60, duration_secs: 4 } }
+    const part = (from: number, to: number) => within(all, (l) => l >= from && l <= to)
+    expect(part(1, 5)).toMatchObject({ survivors: [s(2)], summary: { total: 4, killed: 3, survived: 1, invalid: 0, mutation_score: 75, duration_secs: 4 } })
+    expect(part(10, 12)).toMatchObject({ survivors: [], lines: [], summary: { total: 0 } })
+    expect(within({ ...all, lines: null }, () => true)).toBeUndefined()
   })
   it('groups by line in source order', () => {
     const s = (line: number, mutant: string) => ({ file: 'a', line, column: 1, original: 'x', mutant })

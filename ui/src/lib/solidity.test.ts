@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { declared, mustReach, outline, places } from './solidity'
+import { declared, mustReach, outline, places, units } from './solidity'
 
 const VAULT = `// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
@@ -65,6 +65,29 @@ describe('the outline of a file', () => {
     // It can end before, or there is nothing but failure at its end.
     for (const body of ['if (x) return;\n b();\n', 'assembly { return(0, 32) }\n b();\n', 'if (x) { n = 1; }\n revert Zero();\n', 'a();\n require( false, "no");\n']) expect(last(`\n ${body}`)).toBeUndefined()
     expect(mustReach('interface I { function f() external; }', outline('interface I { function f() external; }')[0].blocks[0])).toBeUndefined()
+  })
+})
+
+describe('the pieces of a file', () => {
+  it('hold everything once', () => {
+    const all = units(VAULT)
+    expect(all.map((u) => [u.id, u.kind, u.line])).toEqual([['', 'rest', 1], ['Base', 'rest', 6], ['Vault', 'rest', 8], ['Vault.onlyOwner', 'modifier', 10], ['Vault.constructor', 'function', 11], ['Vault.receive', 'function', 12],
+      ['Vault.deposit(uint256,Key,mapping(address=>uint256))', 'function', 14], ['Vault.withdraw(uint256)', 'function', 23], ['free(address)', 'function', 33]])
+    const code = (s: string) => s.replace(/\s+/g, '')
+    expect(all.reduce((n, u) => n + code(u.text).length, 0)).toBe(code(VAULT).length)
+    // A function without a body belongs to what its contract declares.
+    expect(all[1].text).toContain('function hook')
+    expect(all[2].text).toMatch(/uint256 public total;/)
+    expect(all[2].text).not.toMatch(/withdraw/)
+  })
+  it('tell code from comments and spaces', () => {
+    const of = (text: string) => Object.fromEntries(units(text).map((u) => [u.id, u.of])), was = of(VAULT)
+    const now = of(VAULT.replace('kept = uint128(amount);', 'kept = uint128( amount ); // as before').replace('total -= 1;', 'total -= 2;'))
+    expect(Object.keys(was).filter((k) => was[k] !== now[k])).toEqual(['Vault.withdraw(uint256)'])
+    // The same mark as an anchor has, so that one can be held against the other.
+    expect(places(VAULT).anchor(line(VAULT, 'total -= 1;'))!.of).toBe(was['Vault.withdraw(uint256)'])
+    expect(units('interface I { function a() external; function b() external; }').map((u) => u.id)).toEqual(['I'])
+    for (const text of ['', 'contract', 'contract A {', 'contract A { function f() public {']) expect(() => units(text), text).not.toThrow()
   })
 })
 

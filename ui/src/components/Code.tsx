@@ -34,7 +34,7 @@ export function Code({ source, active, gutter, onLine, onNumber, lineClass, line
     </div>
   )
 }
-function highlight(l: string) {
+export function highlight(l: string) {
   const out = []
   let last = 0
   for (const m of l.matchAll(KW)) {

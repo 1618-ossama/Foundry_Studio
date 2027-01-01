@@ -603,6 +603,12 @@ fn mutation_testing_finds_what_tests_miss() {
     assert_eq!(line["survived"].as_u64().unwrap() as usize, survivors.iter().filter(|m| m["line"] == 5).count());
     assert!(line["caught"].as_u64().unwrap() > 0);
 
+    // The fast compiler finds the same. Each installation of Foundry has its own.
+    assert_eq!(s.call("toolchain.status", Value::Null).unwrap()["solar"], true);
+    let fast =
+        s.call("forge.mutate", json!({ "files": ["src/Limit.sol"], "matchContract": "^LimitTest$", "solar": true })).unwrap();
+    assert_eq!((&fast["survivors"], &fast["summary"]["total"]), (&v["survivors"], &v["summary"]["total"]));
+
     // Testing the boundary catches it.
     write("test/Limit.t.sol", &test("require(l.over(11)); require(!l.over(10)); require(!l.over(9));"));
     let v = run().unwrap();
@@ -1879,6 +1885,115 @@ fn the_attack_surface_follows_what_functions_do() {
     assert_eq!(f("has(bytes32,address)")["declaredIn"], "Roles");
     let line = f("late(address)")["line"].as_u64().unwrap() as usize;
     assert!(SURFACE.lines().nth(line - 1).unwrap().contains("function late"));
+    // Everything that runs, by the line on which it begins.
+    let reach = |sig: &str| {
+        let mut all: Vec<_> = names(sig, "reach");
+        all.sort_by_key(|p| p.split(':').nth(1).unwrap().parse::<usize>().unwrap());
+        all.iter()
+            .map(|p| {
+                let (file, line) = p.split_once(':').unwrap();
+                assert_eq!(file, "src/Bank.sol");
+                let text = SURFACE.lines().nth(line.parse::<usize>().unwrap() - 1).unwrap();
+                text.trim().split(['(', ' ']).nth(1).unwrap().to_string()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(reach("byRole()"), ["onlyRole", "_check", "has", "byRole"]);
+    assert_eq!(reach("hooked()"), ["hooked", "_hook"]);
+}
+
+/// What an audit keeps, and what it reads to compare versions of the code.
+#[test]
+fn an_audit_keeps_a_version_of_the_code() {
+    let (s, _, dir) = studio();
+    open(&s, &dir, "starter");
+    let p = dir.path().join("p");
+    let vault = std::fs::read_to_string(p.join("src/Vault.sol")).unwrap();
+    let texts = |args: Value| s.call("audit.texts", args);
+    let now = texts(json!({ "files": ["test/Vault.t.sol", "foundry.toml", "../secret.sol", "test"] })).unwrap();
+    assert_eq!(now.as_object().unwrap().keys().collect::<Vec<_>>(), ["src/Vault.sol", "test/Vault.t.sol"]);
+    assert_eq!(now["src/Vault.sol"], vault);
+
+    // Another version, which had its sources elsewhere.
+    let old = dir.path().join("old");
+    std::fs::create_dir_all(old.join("contracts/deep")).unwrap();
+    std::fs::write(old.join("contracts/deep/A.sol"), b"contract A {} // \xff").unwrap();
+    std::fs::write(old.join("contracts/notes.md"), "no").unwrap();
+    std::os::unix::fs::symlink(&p, old.join("contracts/link")).unwrap();
+    assert_eq!(texts(json!({ "from": old })).unwrap(), json!({ "contracts/deep/A.sol": "contract A {} // \u{fffd}" }));
+    for (from, why) in
+        [(json!("old"), "full path"), (json!(old.join("nowhere")), "full path"), (json!(dir.path()), "There is no folder")]
+    {
+        assert!(texts(json!({ "from": from })).unwrap_err().to_string().contains(why), "{from}");
+    }
+
+    let save = |args: Value| s.call("audit.save", args);
+    let root = p.canonicalize().unwrap();
+    assert_eq!(s.call("audit.kept", Value::Null).unwrap(), Value::Null);
+    save(json!({ "root": root, "text": "{}" })).unwrap();
+    save(json!({ "root": root, "text": "kept", "kept": true })).unwrap();
+    assert_eq!(s.call("audit.kept", Value::Null).unwrap(), "kept");
+    assert_eq!(std::fs::read_to_string(p.join("audit/audit.json")).unwrap(), "{}");
+    assert!(save(json!({ "root": dir.path(), "text": "x", "kept": true })).unwrap_err().to_string().contains("Another project"));
+    for _ in 0..2 {
+        save(json!({ "root": root, "text": "", "kept": true })).unwrap();
+        assert_eq!(s.call("audit.kept", Value::Null).unwrap(), Value::Null);
+    }
+    let left: Vec<_> = p.join("audit").read_dir().unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left, ["audit.json"], "nothing half written stays");
+}
+
+/// It is read from the files of Git, which is never run.
+#[test]
+fn the_commit_under_review_is_known() {
+    let (s, _, dir) = studio();
+    open(&s, &dir, "starter");
+    let p = dir.path().join("p");
+    let commit = || s.call("audit.commit", Value::Null).unwrap();
+    assert_eq!(commit(), Value::Null);
+    let git = |at: &std::path::Path, args: &[&str]| {
+        let o = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=a",
+                "-c",
+                "user.email=a@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .current_dir(at)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap().trim().to_string()
+    };
+    // The project is a folder of a repository, as in many that hold more than contracts.
+    git(dir.path(), &["init", "-q", "-b", "feature/main"]);
+    assert_eq!(commit(), Value::Null, "nothing is committed yet");
+    git(dir.path(), &["commit", "-q", "--allow-empty", "-m", "one"]);
+    let first = git(dir.path(), &["rev-parse", "HEAD"]);
+    assert_eq!(commit(), *first);
+    git(dir.path(), &["pack-refs", "--all"]);
+    assert!(!dir.path().join(".git/refs/heads/feature/main").exists());
+    assert_eq!(commit(), *first, "from the packed ones");
+    git(dir.path(), &["commit", "-q", "--allow-empty", "-m", "two"]);
+    let second = git(dir.path(), &["rev-parse", "HEAD"]);
+    assert!(commit() == *second && first != second);
+    git(dir.path(), &["checkout", "-q", "--detach", &first]);
+    assert_eq!(commit(), *first);
+    // A second working copy has a file where others have the folder.
+    git(dir.path(), &["worktree", "add", "-q", "p/copy", "feature/main"]);
+    std::fs::copy(p.join("copy/.git"), p.join(".git")).unwrap();
+    assert_eq!(commit(), *second);
+    for (head, what) in
+        [("ref: ../../../../etc/passwd", "leads out"), ("ref: refs/heads/gone", "no such branch"), ("nonsense", "no hash")]
+    {
+        std::fs::write(dir.path().join(".git/worktrees/copy/HEAD"), head).unwrap();
+        assert_eq!(commit(), Value::Null, "{what}");
+    }
 }
 
 /// Forge writes a contract down once for each compiler and each group of settings that needed it.

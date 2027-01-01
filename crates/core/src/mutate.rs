@@ -16,6 +16,9 @@ pub struct Mutate {
     files: Vec<String>,
     /// Seconds one mutant may take: a mutated loop may never end.
     timeout: Option<u32>,
+    /// Compile with Solar, which is much faster, and experimental.
+    #[serde(default)]
+    solar: bool,
 }
 
 impl Studio {
@@ -37,6 +40,12 @@ impl Studio {
         args.push(format!("--mutation-timeout={}", p.timeout.unwrap_or(60)));
         args.extend(OUTPUTS.map(String::from));
         args.extend(p.opts.args()?);
+        if p.solar {
+            let solar = self.solar().ok_or_else(|| {
+                StudioError::BadRequest("There is no Solar beside forge. It comes with Foundry from version 1.10 on.".into())
+            })?;
+            args.push(format!("--use={}", solar.display()));
+        }
         args.push("--mutate".into());
         args.extend(p.files.iter().cloned());
         let mut env = p.opts.env();

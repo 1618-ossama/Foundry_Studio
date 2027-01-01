@@ -20,7 +20,7 @@ export interface ProofRun {
   /** Hash of each file in scope at that moment. */
   sources: Record<string, string>
 }
-export interface Proof { path: string; contract: string; test: string; /** What the test does while the flaw exists. */ shows: 'passes' | 'fails'; last?: ProofRun }
+export interface Proof { path: string; contract: string; test: string; /** What the test does while the flaw exists. */ shows: 'passes' | 'fails'; last?: ProofRun; /** The latest run that showed the flaw, if `last` no longer does. */ before?: ProofRun }
 export interface Issue {
   id: string
   title: string
@@ -37,6 +37,17 @@ export interface Issue {
   anchor?: Anchor
   proof?: Proof
 }
+/** Something written down at a line while reading. It goes along with the code. */
+export interface Remark {
+  id: string
+  kind: 'note' | 'question'
+  text: string
+  file: string
+  line: number
+  anchor?: Anchor
+  /** Of a question. One without it is open. */
+  answer?: string
+}
 export interface Audit {
   version: 1
   title: string
@@ -46,9 +57,14 @@ export interface Audit {
   notes: string
   checklist: Record<string, { answer: Answer; note: string }>
   issues: Issue[]
+  /** What is under review, in the words of whoever keeps it: mostly a commit. */
+  commit: string
+  remarks: Remark[]
+  /** What has been read, as `path:Contract.function(types)`, and the code it had then: see `Unit.of`. */
+  read: Record<string, string>
 }
 
-export const create = (title: string, now: number): Audit => ({ version: 1, title, created: now, scope: [], notes: '', checklist: {}, issues: [] })
+export const create = (title: string, now: number): Audit => ({ version: 1, title, created: now, scope: [], notes: '', checklist: {}, issues: [], commit: '', remarks: [], read: {} })
 
 const MATRIX: Record<Level, Record<Level, Severity>> = {
   high: { high: 'critical', medium: 'high', low: 'medium' },
@@ -58,6 +74,11 @@ const MATRIX: Record<Level, Record<Level, Severity>> = {
 export const severity = (i: Pick<Issue, 'impact' | 'likelihood'>): Severity => (i.impact === 'none' ? 'info' : MATRIX[i.impact][i.likelihood])
 export const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low', 'info']
 export const bySeverity = (issues: Issue[]) => [...issues].sort((a, b) => SEVERITIES.indexOf(severity(a)) - SEVERITIES.indexOf(severity(b)) || a.id.localeCompare(b.id, 'en', { numeric: true }))
+
+export const nextRemark = (remarks: Remark[]) => `N-${Math.max(0, ...remarks.map((r) => Number(r.id.slice(2)))) + 1}`
+/** Whether a piece of code has been read as it is now, or before it changed. `of` is what it looks like now. */
+export const readState = (read: Record<string, string>, key: string, of: string): 'read' | 'changed' | 'unread' => (!(key in read) ? 'unread' : read[key] === of ? 'read' : 'changed')
+export const unanswered = (r: Remark) => r.kind === 'question' && !r.answer?.trim()
 
 /** Ids are never reused: a report may already name a deleted one. */
 export function nextId(issues: Issue[], checked: string[] = []): string {
@@ -81,7 +102,8 @@ export function parse(text: string): Audit {
   const path = (x: unknown, at: string) => (/^$|^(?!\/)(?!.*(^|\/)\.\.(\/|$))[^\0\n]+$/.test(str(x, at, 400)) ? (x as string) : bad(`${at} is not a path inside the project`))
   const name = (x: unknown, at: string) => (/^[\w$]+$/.test(str(x, at, 200)) ? (x as string) : bad(`${at} is not a name`))
   const d = object(raw, 'the file')
-  if (d.version !== 1) bad(`it has version ${String(d.version).slice(0, 20)}, and this app reads version 1`)
+  // Version 2 has what version 0.1.0 of the app would lose: see `print`.
+  if (d.version !== 1 && d.version !== 2) bad(`it has version ${String(d.version).slice(0, 20)}, and this app reads versions 1 and 2`)
   const run = (x: unknown, at: string): ProofRun => {
     const r = object(x, at)
     return {
@@ -96,8 +118,18 @@ export function parse(text: string): Audit {
     return { in: str(a.in, `${at}.in`, 1000), of: str(a.of, `${at}.of`, 64), code: str(a.code, `${at}.code`, 1000), nth: num(a.nth, `${at}.nth`), at: num(a.at, `${at}.at`) }
   }
   const ids = new Set<string>()
+  const id = (x: unknown, at: string, form: RegExp) => (form.test(str(x, `${at}.id`, 20)) && !ids.has(x as string) ? (ids.add(x as string), x as string) : bad(`${at}.id is missing, wrong or used twice`))
   return {
     version: 1,
+    commit: d.commit === undefined ? '' : str(d.commit, 'commit', 200),
+    remarks: d.remarks === undefined ? [] : list(d.remarks, 'remarks').map((x, n): Remark => {
+      const at = `remarks[${n}]`, r = object(x, at)
+      return {
+        id: id(r.id, at, /^N-\d{1,6}$/), kind: one(r.kind, ['note', 'question'] as const, `${at}.kind`), text: str(r.text, `${at}.text`), file: path(r.file, `${at}.file`), line: num(r.line, `${at}.line`),
+        ...(r.anchor === undefined ? {} : { anchor: anchor(r.anchor, `${at}.anchor`) }), ...(r.answer === undefined ? {} : { answer: str(r.answer, `${at}.answer`) }),
+      }
+    }),
+    read: d.read === undefined ? {} : Object.fromEntries(Object.entries(object(d.read, 'read')).map(([k, v]) => [str(k, 'read', 1000), str(v, 'read', 64)])),
     title: str(d.title, 'title', 200),
     created: num(d.created, 'created'),
     scope: list(d.scope, 'scope').map((s) => str(s, 'scope', 500)),
@@ -108,11 +140,9 @@ export function parse(text: string): Audit {
     })),
     issues: list(d.issues, 'issues').map((x, n): Issue => {
       const at = `issues[${n}]`, i = object(x, at)
-      if (!/^F-\d{1,6}$/.test(str(i.id, `${at}.id`, 20)) || ids.has(i.id)) bad(`${at}.id is missing, wrong or used twice`)
-      ids.add(i.id)
       const p = i.proof === undefined ? undefined : object(i.proof, `${at}.proof`)
       return {
-        id: i.id,
+        id: id(i.id, at, /^F-\d{1,6}$/),
         title: str(i.title, `${at}.title`, 300),
         impact: one(i.impact, ['high', 'medium', 'low', 'none'] as const, `${at}.impact`),
         likelihood: one(i.likelihood, ['high', 'medium', 'low'] as const, `${at}.likelihood`),
@@ -127,13 +157,18 @@ export function parse(text: string): Audit {
           proof: {
             path: path(p.path, `${at}.proof.path`), contract: name(p.contract, `${at}.proof.contract`), test: name(p.test, `${at}.proof.test`),
             shows: one(p.shows, ['passes', 'fails'] as const, `${at}.proof.shows`), ...(p.last === undefined ? {} : { last: run(p.last, `${at}.proof.last`) }),
+            ...(p.before === undefined ? {} : { before: run(p.before, `${at}.proof.before`) }),
           },
         }),
       }
     }),
   }
 }
-export const print = (a: Audit) => `${JSON.stringify(a, null, 2)}\n`
+/** An older app would read the file without what it does not know, and write it back without that. So it gets a number that it refuses. */
+export function print({ version: _, commit, remarks, read, ...a }: Audit): string {
+  const more = { ...(commit && { commit }), ...(remarks.length && { remarks }), ...(Object.keys(read).length && { read }) }
+  return `${JSON.stringify({ version: Object.keys(more).length ? 2 : 1, ...a, ...more }, null, 2)}\n`
+}
 
 // ---- attack surface ----
 
@@ -155,6 +190,8 @@ export interface Entry {
   lateWrites: string[]
   calls: { kind: string; to: string; name: string; value: boolean; file: string; line: number }[]
   flags: string[]
+  /** `path:line` of every function and modifier that it runs, itself included. */
+  reach: string[]
 }
 export interface Surface { id: string; name: string; file: string; line: number; kind: string; lines: number; entries: Entry[] }
 
@@ -280,7 +317,7 @@ export function decisions(issues: Issue[], all: Scanned[]): Map<Scanned, Decisio
 /** Where the code of an issue is now. */
 export interface Placed { /** Nothing if it is gone. */ line?: number; /** Its function is as it was. */ same: boolean }
 /** `file` is what is there now, or null if it cannot be read. Nothing for an issue that names no line. */
-export function placed(i: Issue, file: Places | null): Placed | undefined {
+export function placed(i: Pick<Issue, 'file' | 'line' | 'anchor'>, file: Places | null): Placed | undefined {
   if (!i.file || !i.line) return
   return i.anchor ? file?.find(i.anchor) ?? { same: false } : { line: i.line, same: false }
 }
@@ -293,6 +330,12 @@ export function outdated(i: Issue, at: Placed | undefined): string | undefined {
   const where = i.anchor.in ? `\`${i.anchor.in}\`` : i.file
   if (at.line) return `${where} has changed since this was ${was}. Look whether it still holds.`
   return `The code that was ${was} is no longer there. ${i.status === 'rejected' ? 'If nothing has taken its place, delete this.' : 'If that removed the risk, set the status to Fixed.'}`
+}
+
+/** Why a note or a question has to be looked at again. */
+export function strayed(r: Remark, at: Placed | undefined): string | undefined {
+  if (!at || at.same) return
+  return at.line ? `${r.anchor?.in ? `\`${r.anchor.in}\`` : 'This code'} has changed since this was written.` : 'The code that this is about is no longer there.'
 }
 
 const RISK = ['high', 'medium', 'low']
@@ -340,6 +383,12 @@ export function outcome(p: Proof, t: Test | undefined): Pick<ProofRun, 'reproduc
   if (u?.nothing) return none(`${untestedText(u)} That says nothing about the flaw.`)
   const reason = t.reason ?? (u && untestedText(u))
   return { reproduced: (t.status === 'Success') === (p.shows === 'passes'), ...(reason ? { reason } : {}) }
+}
+
+/** Takes in a run, and keeps the one that showed the flaw once it no longer shows. */
+export function ran({ last: was, before: old, ...p }: Proof, last: ProofRun): Proof {
+  const before = last.reproduced ? undefined : was?.reproduced ? was : old
+  return { ...p, last, ...(before && { before }) }
 }
 
 /** Does what the proof says fit the status? Returns what is wrong. */

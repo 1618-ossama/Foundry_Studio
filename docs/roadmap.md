@@ -26,20 +26,17 @@ Everything works under the rules before and after the upgrade, and *Gas* shows w
 
 The source comes first, any panel can fill its workspace, and *Variables* works for calls that nobody has mined, too. The [changelog](../CHANGELOG.md) has the details.
 
-With these four, and five repairs in *Audit* and *Security* after a trial with a real protocol, 0.2.0 is complete.
+### 5. Audits that survive the next commit: done
 
-## Version 0.3.0: audits that last
+Notes, questions and marks for what you have read go along with the code. After a change, the audit lists function by function what is different, runs all proofs again, and the report says what the fixes did. The [changelog](../CHANGELOG.md) has the details.
 
-These two come first, because auditors miss them most: in what they write about their work, and in the same trial.
+With these five, and five repairs in *Audit* and *Security* after a trial with a real protocol, 0.2.0 is complete.
 
-### 5. Audits that survive the next commit
-
-- Notes and open questions on a line of code, and a mark on each function that you have read. They go along with the code, as decisions do.
-- After a change, the audit lists function by function what is the same, moved, changed, new or gone. It compares with the copy it kept, not with Git.
-- All proofs run at once against the code as it is now. The report says what the fixes did: each proof before and after, and changes to the storage layout and the interface.
-- *Mutation* can be limited to what has changed, and uses Solar, the fast compiler that comes with Foundry 1.11. In a trial with 199 changes it took 5 seconds instead of 20 and found the same. What no test noticed is checked once more with the compiler of the project.
+## Version 0.3.0: who holds the keys
 
 ### 6. Who can change what
+
+Auditors ask for this next: in what they write about their work, and in the same trial.
 
 - For each state variable: every function that writes it, under which condition, and what the value comes from.
 - On a fork or a node: who holds the roles now, and whether the code at an address is the code that was audited.

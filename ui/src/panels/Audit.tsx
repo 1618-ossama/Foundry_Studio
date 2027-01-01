@@ -6,9 +6,11 @@ import { errText, int } from '../lib/format'
 import { build, openPanel, toast, useStore } from '../store'
 import { Findings } from './audit-findings'
 import { changes, CHECKLIST, decisions, evidence, FILE, open, outside, reads, SEVERITIES, severity, silencedOf, undecided, type Answer, type Check as Topic, type Entry, type Surface } from './audit-model'
-import { inline, Place, SEVERITY, Text } from './audit-parts'
+import { inline, Place, SEVERITY, Text, useSince, useVersions } from './audit-parts'
 import { gaps, markdown, page, versions, type Facts } from './audit-report'
-import { addIssue, begin, change, gather, record, reportFacts, useAudit } from './audit-state'
+import { Reading } from './audit-reading'
+import { addIssue, begin, change, gather, readCommit, record, reportFacts, useAudit } from './audit-state'
+import { Changes } from './audit-versions'
 import { pct, ratios } from './cov-model'
 import { ownFile, useScan } from './scan-state'
 import { asksAgain, Decided, showIssue } from './sec-finding'
@@ -17,7 +19,7 @@ import { useFuzzers } from './tests-fuzzers-state'
 import { useTests } from './tests-state'
 import './Audit.css'
 
-const TABS = [{ id: 'scope', label: 'Scope' }, { id: 'surface', label: 'Attack surface' }, { id: 'checklist', label: 'Checklist' }, { id: 'findings', label: 'Findings' }, { id: 'report', label: 'Report' }] as const
+const TABS = [{ id: 'scope', label: 'Scope' }, { id: 'surface', label: 'Attack surface' }, { id: 'reading', label: 'Reading' }, { id: 'checklist', label: 'Checklist' }, { id: 'findings', label: 'Findings' }, { id: 'changes', label: 'Changes' }, { id: 'report', label: 'Report' }] as const
 
 export default function Audit() {
   const project = useStore((s) => s.project)
@@ -40,10 +42,10 @@ export default function Audit() {
         <Button icon="refresh" disabled={!!gathering} onClick={() => void gather()}>Gather evidence</Button>
         {gathering ? <span className="row muted" role="status"><span className="spinner" />{gathering}…</span> : <span className="muted">Reads the contracts, runs <code>forge lint</code> and measures coverage.</span>}
       </Toolbar>
-      <Tabs value={tab} onValue={(tab) => useAudit.setState({ tab })} tabs={TABS.map((t) => ({ ...t, count: t.id === 'findings' ? audit.issues.length + left : t.id === 'scope' ? audit.scope.length : undefined }))} />
+      <Tabs value={tab} onValue={(tab) => useAudit.setState({ tab })} tabs={TABS.map((t) => ({ ...t, count: t.id === 'findings' ? audit.issues.length + left : t.id === 'scope' ? audit.scope.length : t.id === 'reading' ? audit.remarks.length || undefined : undefined }))} />
       {problems.length > 0 && <div className="pad">{problems.map((p) => <ErrorBox key={p} error={p} />)}</div>}
       <div className="grow">
-        {tab === 'scope' ? <Scope /> : tab === 'surface' ? <SurfaceView /> : tab === 'checklist' ? <Checklist /> : tab === 'findings' ? <Findings /> : <Report />}
+        {tab === 'scope' ? <Scope /> : tab === 'surface' ? <SurfaceView /> : tab === 'reading' ? <Reading /> : tab === 'changes' ? <Changes /> : tab === 'checklist' ? <Checklist /> : tab === 'findings' ? <Findings /> : <Report />}
       </div>
     </div>
   )
@@ -88,11 +90,25 @@ function Scope() {
         </table>
       </div>
       {gone.length > 0 && <Note tone="warning">In scope but no longer built: {gone.join(', ')}. <Button small onClick={() => change((a) => ({ ...a, scope: a.scope.filter((id) => known.has(id)) }))}>Remove</Button></Note>}
+      <Version />
       <Section title="Notes and assumptions">
         <p className="muted aud-text">What the contracts should do, who is trusted, what is out of scope. This becomes part of the report.</p>
         <Text rows={6} aria-label="Notes and assumptions" value={audit.notes} onValue={(notes) => change((a) => ({ ...a, notes }))} />
       </Section>
     </div>
+  )
+}
+
+function Version() {
+  const noted = useAudit((s) => s.audit!.commit), commit = useAudit((s) => s.commit)
+  const files = useStore((s) => s.fsVersion)
+  useEffect(() => void readCommit(), [files])
+  const set = (commit: string) => change((a) => ({ ...a, commit }))
+  return (
+    <Section title="Version under review">
+      <div className="row end"><div className="aud-wide"><Field label="Commit, tag or any other name"><Text mono value={noted} maxLength={200} placeholder="None" onValue={(v) => set(v.trim())} /></Field></div>{commit && commit !== noted && <Button onClick={() => set(commit)}>{noted ? 'Use' : 'Use the one checked out,'} {commit.slice(0, 12)}</Button>}</div>
+      {commit && noted && /^[0-9a-f]{7,64}$/.test(noted) && !commit.startsWith(noted) && <Note tone="warning">Another commit is checked out now: <code>{commit.slice(0, 12)}</code>. The tab Changes shows what is different from a version that you keep.</Note>}
+    </Section>
   )
 }
 
@@ -196,7 +212,8 @@ function TopicView({ c }: { c: Topic }) {
 
 function Report() {
   const audit = useAudit((s) => s.audit!)
-  const { sources, coverage, places } = useAudit()
+  const { sources, coverage, places, texts } = useAudit()
+  const since = useSince(), unread = useVersions()
   const { lint, external, findings } = useScan()
   const left = useMemo(() => undecided(audit, findings, places), [audit, findings, places])
   const mutation = useTests((s) => s.mutation?.result), symbolic = useTests((s) => s.symbolic?.result)
@@ -219,10 +236,10 @@ function Report() {
     return `${TOOL_NAMES[tool] ?? tool}, for known patterns${n ? `. The project keeps it from reporting ${n} ${n === 1 ? 'thing' : 'things'} in scope, which ${n === 1 ? 'was' : 'were'} looked up as well` : ''}${hidden ? `. What ${hidden} ${hidden === 1 ? 'comment' : 'comments'} in the code keep it from reporting is not known` : ''}`
   }
   const text = useMemo(() => markdown(audit, {
-    sources: sources ?? {}, now: Date.now(), proofs: facts?.proofs, places,
+    sources: sources ?? {}, now: Date.now(), proofs: facts?.proofs, places, texts, since,
     tools: [lint && scanner('forge lint'), ...Object.keys(external).map(scanner), coverage && `forge coverage: ${pct(ratios(coverage.filter((f) => audit.scope.some((id) => id.startsWith(`${f.file}:`)))).lines)} of the lines in scope`, mutation && `forge mutation testing: ${mutation.summary.killed} of ${mutation.summary.total} changes caught`, symbolic && 'forge symbolic testing', ...(facts ? versions(facts) : [])].filter((x): x is string => !!x),
-  }), [audit, sources, places, lint, external, findings, coverage, mutation, symbolic, facts])
-  const missing = gaps(audit, { sources, places, undecided: left.reported.length, changed: left.changed.length, silenced: left.silenced.length })
+  }), [audit, sources, places, texts, since, lint, external, findings, coverage, mutation, symbolic, facts])
+  const missing = gaps(audit, { sources, places, texts, since, undecided: left.reported.length, changed: left.changed.length, silenced: left.silenced.length })
   const save = async (path: string, as: (md: string, title: string) => string) => {
     // What is handed on goes without remote URLs, keys and the home folder.
     const { texts: [md, title] } = await call<{ texts: string[] }>('report.clean', { root: useStore.getState().project!.root, texts: [text, audit.title] })
@@ -242,7 +259,7 @@ function Report() {
         <Button icon="save" disabled={!facts} onClick={() => save('audit/report.html', (md, title) => page(title, render(md)))}>Save as HTML</Button>
         <span className="muted">To get a PDF, open the HTML file in a browser and print it.</span>
       </div>
-      {error && <ErrorBox error={`The report cannot be completed: ${error}`} />}
+      {(error ?? unread) && <ErrorBox error={`The report cannot be completed: ${error ?? unread}`} />}
       <div className="aud-preview"><Markdown text={text} /></div>
     </div>
   )

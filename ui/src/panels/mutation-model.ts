@@ -1,6 +1,6 @@
 // What a surviving mutant says about the tests.
 import { keccak256, toHex } from 'viem'
-import type { Survivor } from './tests-state'
+import type { MutationResult, Survivor } from './tests-state'
 
 const OPERATOR = /[<>=!+\-*/%&|^~]/
 export interface Change { before: string; from: string; to: string; after: string }
@@ -66,6 +66,14 @@ export function identity(source: string, s: Survivor): string {
   const text = source.split('\n').slice(start - 1, end).map((l) => l.trim())
   const indent = /^\s*/.exec(source.split('\n')[s.line - 1] ?? '')![0].length
   return keccak256(toHex(JSON.stringify([s.file, text, s.line - start, s.column - indent, s.original, s.mutant])))
+}
+
+/** The part of a result that is about some of the lines. Nothing if it cannot be counted, as forge's records by line are missing. */
+export function within({ summary, survivors, lines }: MutationResult, wanted: (line: number) => boolean): MutationResult | undefined {
+  if (!lines) return
+  const some = lines.filter((l) => wanted(l.line)), sum = (key: 'caught' | 'survived') => some.reduce((n, l) => n + l[key], 0)
+  const killed = sum('caught'), survived = sum('survived'), total = killed + survived
+  return { survivors: survivors.filter((s) => wanted(s.line)), lines: some, summary: { total, killed, survived, invalid: 0, skipped: 0, timed_out: 0, mutation_score: total ? (killed * 100) / total : 100, duration_secs: summary.duration_secs } }
 }
 
 /** The share of changes caught, in percent, leaving out those marked as equivalent. */

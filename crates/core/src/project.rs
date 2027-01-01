@@ -135,7 +135,7 @@ fn tree(dir: &Path, root: &Path, depth: usize, all: bool) -> Vec<Entry> {
 
 /// Writes beside the file and renames, so that a crash or a full disk leaves the old text whole. A link stays
 /// one, permissions are kept, and a file that may not be written to is left alone.
-fn replace(path: &Path, content: &[u8]) -> Result<()> {
+pub(crate) fn replace(path: &Path, content: &[u8]) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     // The caller has made sure that a link leads into the project.
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());

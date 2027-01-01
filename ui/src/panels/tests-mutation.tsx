@@ -2,11 +2,14 @@ import { useEffect, useMemo, useState } from 'react'
 import { keccak256, toHex } from 'viem'
 import { Meter, useWidth } from '../components/charts'
 import { Code } from '../components/Code'
-import { Badge, Button, cx, Empty, ErrorBox, Field, Select, Split, Stat, Stats } from '../components/ui'
+import { Badge, Button, Check, cx, Empty, ErrorBox, Field, Select, Split, Stat, Stats } from '../components/ui'
 import { int } from '../lib/format'
 import { call } from '../backend'
 import { build, guard, openFile, useStore } from '../store'
-import { advice, byLine, change, identity, scoreWithout } from './mutation-model'
+import { compare, touched } from './audit-changes'
+import { useVersions } from './audit-parts'
+import { useAudit } from './audit-state'
+import { advice, byLine, change, identity, scoreWithout, within } from './mutation-model'
 import { saveReport } from './report'
 import { mutationReport } from './report-model'
 import { cancelAnalysis, mutate, useTests, type Mutation, type Survivor } from './tests-state'
@@ -20,7 +23,18 @@ export function MutationView() {
   const testing = useTests((s) => !!s.running || !!s.sweep?.running || !!s.symbolic?.running || s.campaigning)
   const files = [...new Set(contracts.filter((c) => !c.test && c.kind !== 'interface' && c.source.startsWith(`${project.src}/`)).map((c) => c.source))].sort()
   const [picked, setPicked] = useState<string>()
-  const file = files.find((f) => f === (picked ?? m?.file)) ?? files[0]
+  const wanted = useTests((s) => s.toMutate), solar = useTests((s) => s.solar)
+  const file = files.find((f) => f === (picked ?? wanted ?? m?.file)) ?? files[0]
+  const [fast, setFast] = useState(false)
+  useEffect(() => void call<{ solar: boolean }>('toolchain.status').then((t) => setFast(t.solar), () => {}), [])
+  // What another panel asked for counts until something is chosen here.
+  useEffect(() => { if (wanted) setPicked(undefined) }, [wanted])
+  useVersions()
+  const kept = useAudit((s) => s.kept), texts = useAudit((s) => s.texts)
+  const [all, setAll] = useState(false)
+  const changed = useMemo(() => (kept && texts && m?.result ? touched(compare(kept.files, { ...texts, [m.file]: m.source! }), m.file) : undefined), [kept, texts, m])
+  const part = useMemo(() => (changed && m?.result ? within(m.result, changed) : undefined), [changed, m])
+  const limited = !!part && !all
   // Held here, not by the report: every run makes a new one, which would at first count marked changes as missed.
   const { marks, toggle } = useMarks()
 
@@ -34,16 +48,21 @@ export function MutationView() {
     <div className="fill">
       <div className="pad mut-form">
         <div className="row end">
-          <div className="tests-grow"><Field label="Contract file"><Select value={file} onValue={setPicked} disabled={m?.running} options={files} /></Field></div>
+          <div className="tests-grow"><Field label="Contract file"><Select value={file} onValue={(f) => { setPicked(f); useTests.setState({ toMutate: null }) }} disabled={m?.running} options={files} /></Field></div>
           {m?.running
             ? <Button icon="stop" disabled={stopping} onClick={() => cancelAnalysis('--mutate')}>{stopping ? 'Stopping…' : 'Stop'}</Button>
-            : <Button kind="primary" icon="play" disabled={testing} onClick={() => void mutate(file)}>Test the tests</Button>}
+            : <Button kind="primary" icon="play" disabled={testing} onClick={() => void mutate(file, fast && solar)}>Test the tests</Button>}
+        </div>
+        <div className="row">
+          {fast && <Check checked={solar} onValue={(solar) => useTests.setState({ solar })}>Compile with Solar: fast, and experimental</Check>}
+          {part && <Check checked={limited} onValue={(on) => setAll(!on)}>Only what has changed since {kept!.label || 'the version the audit keeps'}</Check>}
+          {m?.result && m.solar && <span className="row"><span className="muted">This is what Solar says.</span><Button small disabled={testing || m.running} onClick={() => void mutate(m.file)}>Check with the project’s compiler</Button></span>}
         </div>
         {!m?.result && <p className="muted mut-intro">Changes the contract in small ways, one at a time, and runs your tests against each change. A change that no test notices is a bug your tests would miss. Your files are not touched, but every CPU core is busy meanwhile.</p>}
         {m?.running && <div className="row muted" role="status"><span className="spinner" />Compiling and testing variants of {m.file}…</div>}
         {m?.error && <ErrorBox error={m.error.message} detail={m.error.detail} />}
       </div>
-      {m?.result && marks && <Report key={m.file} m={m} marks={marks} toggle={toggle} />}
+      {m?.result && marks && <Report key={m.file} m={limited ? { ...m, result: part, since: kept!.label } : m} marks={marks} toggle={toggle} />}
     </div>
   )
 }

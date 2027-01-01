@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { withStudio } from './harness.mjs'
 
 // Longest first, so the last ones to finish are short.
-const ALL = ['campaigns', 'flood', 'proxies', 'notebook', 'defi', 'editor-lsp', 'editor-keys', 'desktop-qa', 'learn', 'testing', 'observe', 'develop', 'regressions', 'simulate', 'contracts', 'smoke', 'security', 'debugtest', 'analysis', 'compare', 'networks', 'plugins', 'fuzzers', 'analysers', 'release', 'hostile', 'lifecycle', 'panels', 'docks', 'audit', 'challenges', 'bitcoin', 'btc-locks', 'learn-bitcoin', 'learn-ethereum', 'learn-accounts', 'challenges-bitcoin', 'trust', 'attached', 'honest', 'variables', 'keyboard', 'size', 'upgrade',
+const ALL = ['campaigns', 'flood', 'proxies', 'notebook', 'defi', 'editor-lsp', 'editor-keys', 'desktop-qa', 'learn', 'testing', 'observe', 'develop', 'regressions', 'simulate', 'contracts', 'smoke', 'security', 'debugtest', 'analysis', 'compare', 'networks', 'plugins', 'fuzzers', 'analysers', 'release', 'hostile', 'lifecycle', 'panels', 'docks', 'audit', 'versions', 'challenges', 'bitcoin', 'btc-locks', 'learn-bitcoin', 'learn-ethereum', 'learn-accounts', 'challenges-bitcoin', 'trust', 'attached', 'honest', 'variables', 'keyboard', 'size', 'upgrade',
   // What goes by prices, on a chain with those of the newest upgrade.
   ...['regressions', 'observe', 'learn-ethereum', 'contracts', 'defi', 'learn', 'learn-accounts'].map((name) => `${name}@amsterdam`)]
 const wanted = process.argv.slice(2)

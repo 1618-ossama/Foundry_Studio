@@ -8,6 +8,7 @@ import { applyRename, pathOf, restart, useLsp, useRename } from './editor-lsp'
 import RenamePreview from './RenamePreview'
 import { isBusy, runFile, useTests } from './tests-state'
 import { useTestMarks } from './editor-marks'
+import { useAuditMarks } from './editor-audit'
 import { jumped, step, type Place } from './editor-places'
 import { escapeThenTab, indentWithTab, useTabMovesFocus } from './editor-tab'
 import { closeTab, dirtyUnder, patchTab, readFile, tabAt, useEditor, type Tab } from './editor-state'
@@ -294,6 +295,7 @@ export default function Editor() {
     buildAfter(t)
   }
   useTestMarks(editor, tab, saved, buildAfter)
+  const audit = useAuditMarks(editor, tab)
   const tabMovesFocus = useTabMovesFocus()
   const toggleAuto = (v: boolean) => {
     setAutoBuild(v)
@@ -352,6 +354,7 @@ export default function Editor() {
                 <Button small icon="refresh" title={`${lsp.why}\nStart the language server again`} onClick={restart}>Restart</Button>
               </span>
             )}
+            {audit.status}
             <Check checked={autoBuild} onValue={toggleAuto}>Build on save</Check>
             {tab.path.endsWith('.t.sol') && <Button small icon="beaker" disabled={testing} title={testing ? 'Other tests are running' : 'Save this file and run its tests'} onClick={() => runTests(tab)}>Run tests</Button>}
             {tab.path.endsWith('.sol') && <Button small icon="code" onClick={async () => { await format(tab.path); if (autoBuild) requestBuild() }}>Format</Button>}
@@ -370,6 +373,7 @@ export default function Editor() {
         </>
       )}
       <div className="edt-host" ref={host} hidden={!tab} />
+      {audit.popup}
       {!tab && (project ? (
         <Empty icon="code" title="No file open"><p>Pick a file in the Explorer to start editing.</p><Button icon="folder" onClick={() => openPanel('explorer')}>Show Explorer</Button></Empty>
       ) : (

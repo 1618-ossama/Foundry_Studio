@@ -1,23 +1,38 @@
 import { describe, expect, it } from 'vitest'
-import { closed, codeBlock, gaps, markdown, versions } from './audit-report'
+import { keep, since } from './audit-changes'
+import { closed, codeBlock, gaps, markdown, progress, versions } from './audit-report'
 import type { Severity as Reported } from './sec-merge'
-import { places } from '../lib/solidity'
+import { places, units } from '../lib/solidity'
 import type { Test } from './tests-model'
-import { bases, bySeverity, CHECKLIST, create, decisions, evidence, mismatch, nextId, open, outcome, outdated, parse, placed, print, rating, regressionProof, severity, silencedOf, template, undecided, type Entry, type Issue, type Surface } from './audit-model'
+import { bases, bySeverity, CHECKLIST, create, decisions, evidence, mismatch, nextId, nextRemark, open, outcome, outdated, parse, placed, print, ran, rating, readState, regressionProof, severity, silencedOf, strayed, template, undecided, type Entry, type Issue, type ProofRun, type Remark, type Surface } from './audit-model'
 
 const issue = (o: Partial<Issue> = {}): Issue => ({ id: 'F-01', title: 'Bank can be drained', impact: 'high', likelihood: 'high', status: 'open', file: 'src/A.sol', line: 3, description: 'd', recommendation: 'r', ...o })
-const entry = (o: Partial<Entry> = {}): Entry => ({ signature: 'f()', kind: 'function', mutability: 'nonpayable', file: 'src/A.sol', line: 1, declaredIn: 'A', modifiers: [], guards: [], writes: [], lateWrites: [], calls: [], flags: [], ...o })
+const entry = (o: Partial<Entry> = {}): Entry => ({ signature: 'f()', kind: 'function', mutability: 'nonpayable', file: 'src/A.sol', line: 1, declaredIn: 'A', modifiers: [], guards: [], writes: [], lateWrites: [], calls: [], flags: [], reach: [], ...o })
 
 describe('audit file', () => {
   it('survives writing and reading', () => {
     const a = { ...create('Bank', 5), scope: ['src/A.sol:A'], checklist: { access: { answer: 'ok' as const, note: 'n' } }, issues: [issue({ anchor: { in: 'A.f()', of: 'ab', code: 'x=1;', nth: 0, at: 2 }, proof: { path: 'test/audit/F01.t.sol', contract: 'F01Proof', test: 'test_F01', shows: 'passes', last: { reproduced: true, at: 9, sources: { 'src/A.sol': 'ab' } } } })] }
     expect(parse(print(a))).toEqual(a)
   })
+  it('has another number once it holds what version 0.1.0 would lose', () => {
+    const plain = create('Bank', 5), version = (o: object) => JSON.parse(print({ ...plain, ...o })).version
+    const remark: Remark = { id: 'N-1', kind: 'question', text: 'why?', file: 'src/A.sol', line: 3, answer: 'so' }
+    expect([version({}), version({ commit: 'abc' }), version({ remarks: [remark] }), version({ read: { 'src/A.sol:A.f()': 'ab' } })]).toEqual([1, 2, 2, 2])
+    const all = { ...plain, commit: 'abc', remarks: [remark, { ...remark, id: 'N-3', kind: 'note' as const, answer: undefined }], read: { 'src/A.sol:A.f()': 'ab' } }
+    expect(parse(print(all))).toEqual(all)
+    expect(parse(print(plain))).toEqual(plain)
+    expect([nextRemark([]), nextRemark(all.remarks)]).toEqual(['N-1', 'N-4'])
+    const but = (f: (d: any) => void) => { const d = JSON.parse(print(all)); f(d); return () => parse(JSON.stringify(d)) }
+    expect(but((d) => (d.remarks[0].file = '../x'))).toThrow('remarks[0].file is not a path inside')
+    expect(but((d) => (d.remarks[1].id = 'N-1'))).toThrow('used twice')
+    expect(but((d) => (d.remarks[0].kind = 'x'))).toThrow('remarks[0].kind is "x"')
+    expect(but((d) => (d.read.x = 1))).toThrow('read is not text')
+  })
   it('refuses what is not one, and says where', () => {
     const base = JSON.parse(print({ ...create('x', 1), issues: [issue()] }))
     const but = (f: (d: any) => void) => { const d = structuredClone(base); f(d); return () => parse(JSON.stringify(d)) }
     expect(() => parse('{')).toThrow('not valid JSON')
-    expect(but((d) => (d.version = 2))).toThrow('version 2')
+    expect(but((d) => (d.version = 3))).toThrow('version 3')
     expect(but((d) => (d.issues[0].status = 'gone'))).toThrow('issues[0].status is "gone"')
     expect(but((d) => d.issues.push(d.issues[0]))).toThrow('used twice')
     for (const file of ['/etc/passwd', '../x.sol', 'src/../../x', 'a\nb']) expect(but((d) => (d.issues[0].file = file)), file).toThrow('not a path inside')
@@ -56,6 +71,27 @@ describe('findings', () => {
     expect(mismatch(issue({ status: 'fixed', proof: proof(false) }), { a: '1', other: '9' })).toBeUndefined()
     expect(mismatch(issue({ status: 'fixed', proof: proof(false) }), { other: '9' })).toMatch(/changed since/)
     expect(mismatch(issue({ proof: proof(false) }), { a: '1' })).toMatch(/no longer/)
+  })
+  it('keeps the run that showed the flaw', () => {
+    const run = (at: number, reproduced: boolean | null): ProofRun => ({ at, reproduced, sources: {} })
+    const proof = { path: 'p', contract: 'C', test: 't', shows: 'passes' as const }
+    const after = (...runs: ProofRun[]) => { const p = runs.reduce((p, r) => ran(p, r), proof as Issue['proof'] & {}); return [p.before?.at, p.last?.at] }
+    expect(after(run(1, true))).toEqual([undefined, 1])
+    expect(after(run(1, true), run(2, false))).toEqual([1, 2])
+    // A run without a result says nothing, and neither does a second one after the fix.
+    expect(after(run(1, true), run(2, null), run(3, false), run(4, false))).toEqual([1, 4])
+    expect(after(run(1, true), run(2, false), run(3, true))).toEqual([undefined, 3])
+    expect(after(run(1, false))).toEqual([undefined, 1])
+  })
+  it('knows when a note, and a mark as read, no longer hold', () => {
+    const code = 'contract A {\n  function f() external {\n    a = 1;\n  }\n}', now = (t: string, n: Remark) => strayed(n, placed(n, places(t)))
+    const note: Remark = { id: 'N-1', kind: 'note', text: '', file: 'src/A.sol', line: 3, anchor: places(code).anchor(3) }
+    expect(now(`\n${code}`, note)).toBeUndefined()
+    expect(now(code.replace('a = 1;', 'a = 1;\n b = 2;'), note)).toBe('`A.f()` has changed since this was written.')
+    expect(now('contract A {}', note)).toMatch(/no longer there/)
+    const of = (t: string) => units(t).find((u) => u.id === 'A.f()')!.of
+    const read = { k: of(code) }
+    expect([readState(read, 'k', of(`// more\n${code}`)), readState(read, 'k', of(code.replace('1', '2'))), readState(read, 'x', 'y')]).toEqual(['read', 'changed', 'unread'])
   })
   it('writes a proof to fill in', () => {
     const t = template(issue({ title: 'Ends */ here\nand there' }), 'test', { name: 'Bank', file: 'src/a/Bank.sol' })
@@ -280,6 +316,33 @@ describe('the report', () => {
     expect(closed('~~~~\nx\n~~~')).toBe('~~~~\nx\n~~~\n~~~~')
     expect(closed('```js\nx\n```')).toBe('```js\nx\n```')
     expect(written(audit({ description: '```' }), 'x')).toContain('```\n```\n\n**Recommendation.**')
+  })
+  it('says what was read, what has changed and what the proofs showed', () => {
+    const before = 'contract A {\n  uint256 n;\n  function f() external { n = 1; }\n  function g() external { n = 2; }\n}', texts = { 'src/A.sol': before.replace('n = 1', 'n = 3') }
+    const of = (id: string) => units(before).find((u) => u.id === id)!.of
+    const kept = { ...keep('v|1', { 'src/A.sol': before }, [], 0), contracts: { 'src/A.sol:A': { storage: [{ name: 'n', slot: '0', offset: 0, type: 'uint256' }], interface: ['function f()'] } } }
+    const built = { ...since(kept, texts, []), storage: [{ contract: 'A', what: '`n` is gone from slot 0', danger: true }], callable: [{ contract: 'A', line: 'function f()', fate: 'gone' as const }] }
+    const proven = issue({ status: 'fixed', anchor: places(before).anchor(3), proof: { path: 'test/P.t.sol', contract: 'P', test: 'test_P', shows: 'passes', before: { reproduced: true, at: 0, sources: {} }, last: { reproduced: false, at: 86_400_000, sources: {} } } })
+    const a = { ...create('x', 0), commit: 'abc`1', scope: ['src/A.sol:A'], issues: [proven], read: { 'src/A.sol:A.f()': of('A.f()'), 'src/A.sol:A.g()': of('A.g()') } }
+    expect(progress(a, texts)).toEqual({ all: 3, read: 1, changed: 1, unread: 1 })
+    expect(progress({ ...a, read: {} }, texts)).toBeUndefined()
+    const text = markdown(a, { sources: {}, tools: [], now: 0, texts, since: built })
+    expect(text).toContain('Version under review: `` abc`1 ``.')
+    expect(text).toContain('1 of 3 functions, modifiers and declarations of the contracts in scope were read line by line in this version.')
+    expect(text).toContain('Compared with `v|1`, kept 1970-01-01. 2 functions and declarations are the same. These are not:')
+    expect(text).toContain('| `A.f()` | `src/A.sol` | Changed | F-01 |')
+    expect(text).toContain('- `A`: `n` is gone from slot 0. **After an upgrade, a proxy would read its old storage wrongly.**')
+    expect(text).toContain('- `A`: gone `function f()`')
+    expect(text).toContain('| F-01 | Flaw reproduced (1970-01-01) | No longer reproduced (1970-01-02) |')
+    expect(markdown({ ...a, issues: [] }, { sources: {}, tools: [], now: 0 })).not.toContain('## What has changed')
+    const remark: Remark = { id: 'N-1', kind: 'question', text: 'q', file: 'src/A.sol', line: 3 }
+    const left = gaps({ ...a, issues: [], remarks: [remark, { ...remark, id: 'N-2', answer: 'yes' }] }, { texts, since: built, places: { 'N-2': { same: false } } })
+    expect(left).toEqual(expect.arrayContaining([
+      '1 question has no answer. Under Reading, write it down.', '1 note or question is about code that has changed since. Under Reading, look whether it still holds.',
+      '1 of 3 functions and declarations in scope have changed since you read them.', '1 of 3 functions and declarations in scope are not marked as read.',
+      '1 function or declaration is new or changed since v|1, and no finding is about it. Changes lists it.',
+    ]))
+    expect(gaps(a, { texts, since: built }).join()).not.toContain('no finding is about')
   })
   it('names the versions and settings', () => {
     expect(versions({ forge: '1.0.0', settings: { solc: ['0.8.30'], optimizer: true, optimizerRuns: 200, viaIr: false, evmVersion: 'cancun' }, others: [{ name: 'slither', version: '0.11.0' }] }))

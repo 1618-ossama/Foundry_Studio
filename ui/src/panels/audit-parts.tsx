@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { Badge, cx, type Tone } from '../components/ui'
-import { endings } from '../lib/format'
+import { endings, errText } from '../lib/format'
 import { openFile, useStore } from '../store'
 import type { Contract } from '../types'
+import { since } from './audit-changes'
 import type { Severity, Status } from './audit-model'
-import { typing } from './audit-state'
+import { readVersions, typing, useAudit } from './audit-state'
 
 export const SEVERITY: Record<Severity, { word: string; tone: Tone }> = {
   critical: { word: 'Critical', tone: 'critical' }, high: { word: 'High', tone: 'critical' }, medium: { word: 'Medium', tone: 'serious' }, low: { word: 'Low', tone: 'warning' }, info: { word: 'Info', tone: 'neutral' },
@@ -28,6 +29,24 @@ export function useShort() {
 export const Place = ({ file, line }: { file: string; line: number }) => {
   const short = useShort()
   return <button type="button" className="aud-link mono" title={file} onClick={() => openFile(file, line || 1)}>{short(file)}{line ? `:${line}` : ''}</button>
+}
+
+/** Keeps the sources and the version they are compared with up to date while something shows them. Returns why that fails. */
+export function useVersions(): string | undefined {
+  const files = useStore((s) => s.fsVersion), scope = useAudit((s) => s.audit?.scope)
+  const [error, setError] = useState<string>()
+  useEffect(() => {
+    let live = true
+    readVersions().then(() => live && setError(undefined), (e) => live && setError(errText(e)))
+    return () => void (live = false)
+  }, [files, scope])
+  return error
+}
+
+/** What is different from the version that the audit keeps, if it keeps one. */
+export function useSince() {
+  const kept = useAudit((s) => s.kept), texts = useAudit((s) => s.texts), contracts = useStore((s) => s.contracts)
+  return useMemo(() => (kept && texts ? since(kept, texts, contracts) : undefined), [kept, texts, contracts])
 }
 
 /**

@@ -29,6 +29,8 @@ pub struct Toolchain {
     foundryup: Option<PathBuf>,
     /// solc versions already on disk; builds with these work offline.
     solc: Vec<String>,
+    /// The fast compiler that comes with newer releases is there.
+    solar: bool,
     data_dir: PathBuf,
 }
 
@@ -83,6 +85,13 @@ impl Studio {
         self.tool_dirs().into_iter().map(|(d, s)| (d.join(name), s)).find(|(p, _)| executable(p))
     }
 
+    /// The one that was released with the forge in use. Another may not understand what that forge tells it.
+    pub(crate) fn solar(&self) -> Option<PathBuf> {
+        let (forge, _) = self.find("forge")?;
+        let real = forge.canonicalize().ok()?;
+        [forge, real].iter().filter_map(|f| f.parent().map(|d| d.join("solar"))).find(|p| executable(p))
+    }
+
     pub(crate) fn toolchain_status(&self) -> Toolchain {
         let tools = std::thread::scope(|s| {
             let handles = TOOLS.map(|name| {
@@ -111,6 +120,7 @@ impl Studio {
             tools,
             foundryup: self.find("foundryup").map(|f| f.0),
             solc,
+            solar: self.solar().is_some(),
             tested: TESTED,
             data_dir: self.cfg.data_dir.clone(),
         }

@@ -6,7 +6,7 @@ import { debug, openFile, openPanel, useStore } from '../store'
 import { diagram } from './arch-model'
 import { bases, bySeverity, mismatch, outdated, severity, undecided, type Base, type Issue } from './audit-model'
 import { inline, Place, SeverityBadge, STATUS, StatusBadge, Text, useShort } from './audit-parts'
-import { addIssue, change, patchIssue, placeIssue, record, runProof, useAudit, writeProof } from './audit-state'
+import { addIssue, change, patchIssue, placeIssue, record, runProofs, useAudit, writeProof } from './audit-state'
 import { useScan } from './scan-state'
 import { Decided, keyOf, ScanDetail, SEVERITY as SCANNED } from './sec-finding'
 import type { Finding as Scanned } from './sec-merge'
@@ -146,6 +146,7 @@ function ProofView({ i }: { i: Issue }) {
   const [error, setError] = useState<{ message: string; detail?: string }>()
   const tests = useMemo(() => contracts.filter((c) => c.test).flatMap((c) => c.abi.flatMap((x) => (x.type === 'function' && /^test/.test(x.name) ? [{ path: c.source, contract: c.name, test: x.name }] : []))), [contracts])
   const p = i.proof, last = p?.last
+  const proving = useAudit((s) => s.proving)
   const key = (t: { path: string; contract: string; test: string }) => `${t.path}:${t.contract}.${t.test}`
   const all = p && !tests.some((t) => key(t) === key(p)) ? [p, ...tests] : tests
   const wrong = mismatch(i, sources)
@@ -156,17 +157,17 @@ function ProofView({ i }: { i: Issue }) {
   const run = async () => {
     setError(undefined)
     try {
-      await runProof(i.id)
+      await runProofs([i.id])
     } catch (e) {
       setError({ message: (e as Error).message, detail: (e as { detail?: string }).detail })
     }
   }
   return (
-    <Section title="Proof" actions={p && <div className="row"><Button small icon="edit" onClick={() => openFile(p.path)}>Open test</Button><Button small icon="bug" onClick={() => debug({ kind: 'test', name: `${p.test}()`, labels: {}, opts: { matchPath: p.path, matchContract: `^${p.contract}$`, matchTest: `^${p.test}\\(` } })}>Debug opcodes</Button><Button small icon="play" onClick={run}>Run proof</Button></div>}>
+    <Section title="Proof" actions={p && <div className="row"><Button small icon="edit" onClick={() => openFile(p.path)}>Open test</Button><Button small icon="bug" onClick={() => debug({ kind: 'test', name: `${p.test}()`, labels: {}, opts: { matchPath: p.path, matchContract: `^${p.contract}$`, matchTest: `^${p.test}\\(` } })}>Debug opcodes</Button><Button small icon="play" disabled={proving} onClick={run}>Run proof</Button></div>}>
       <p className="muted aud-text">A test that shows the flaw. Run it again after a fix to show that the flaw is gone.</p>
       <div className="aud-fields">
         <Field label="Test"><Select value={p ? key(p) : ''} onValue={link} options={[{ value: '', label: 'None' }, ...all.map((t) => ({ value: key(t), label: `${t.contract}.${t.test}` }))]} /></Field>
-        {p && <Field label="While the flaw exists, it"><Select value={p.shows} onValue={(v) => patchIssue(i.id, { proof: { ...p, shows: v as 'passes', last: undefined } })} options={[{ value: 'passes', label: 'passes (an exploit)' }, { value: 'fails', label: 'fails (a broken rule)' }]} /></Field>}
+        {p && <Field label="While the flaw exists, it"><Select value={p.shows} onValue={(v) => patchIssue(i.id, { proof: { ...p, shows: v as 'passes', last: undefined, before: undefined } })} options={[{ value: 'passes', label: 'passes (an exploit)' }, { value: 'fails', label: 'fails (a broken rule)' }]} /></Field>}
       </div>
       {!p && <NewProof i={i} />}
       {error && <ErrorBox error={error.message} detail={error.detail} />}
@@ -174,7 +175,7 @@ function ProofView({ i }: { i: Issue }) {
         <div className="stack">
           <div className="row">
             {last.reproduced === null ? <Badge tone="warning">No result</Badge> : last.reproduced ? <Badge tone="critical">Flaw reproduced</Badge> : <Badge tone="good">No longer reproduced</Badge>}
-            <span className="muted">{dateTime(last.at)}</span>
+            <span className="muted">{dateTime(last.at)}{p.before && `. The flaw was last reproduced on ${dateTime(p.before.at)}.`}</span>
           </div>
           {last.reason && <div className="output">{last.reason}</div>}
           {last.reproduced === false && p.shows === 'passes' && <p className="muted aud-text">The exploit test failed. Read the reason above: it should fail because the attack is stopped, not because something else in the test broke.</p>}

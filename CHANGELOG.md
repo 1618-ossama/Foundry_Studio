@@ -36,6 +36,15 @@ The upgrade begins on Ethereum's main network on 26 January 2027, and has begun 
 - *Variables* shows the state that your project declares before that of libraries. In a test, three variables of `forge-std` came first.
 - Values are checked more strictly. The app compares Foundry's second run with the one on screen at every step, and no longer only the place and the gas at the current one, which can be the same although a value is not. If the runs part, it says after which instruction.
 
+### Audits that go on after the next commit
+
+- **Notes, questions and what you have read**, in the editor: `Alt+N`, `Alt+Q` and `Alt+R`. They belong to the code and not to a line, so they move with it. When a function changes, its mark no longer counts. *Audit → Reading* lists every function in scope with its mark, and all notes and questions. A note can become a finding.
+- **What has changed**, function by function, in *Audit → Changes*: changed, new, gone or moved, with the lines that differ, the functions that run it and the findings about it. The audit keeps the version to compare with itself, or takes one from a folder, so no Git is needed. It also lists changes to the storage layout that would break the upgrade of a proxy, and to what can be called.
+- **All proofs at once** against the code as it is now, each with what it showed before. The report says what the fixes did, and names changes that no finding is about.
+- The audit and its report name the commit under review.
+- *Mutation* can show only what has changed since the version that the audit keeps, and can compile with Solar, which comes with Foundry. In trials that took a quarter to a third of the time and missed the same changes. Solar is experimental, so it is your choice, and one press repeats the run with the compiler of the project.
+- Version 0.1.0 of the app refuses an audit with notes, marks or a commit in it, as it would lose them.
+
 ### Right answers
 
 - **No outside service is asked about your contracts.** To read the variables of a transaction on a public network or a fork of one, 0.1.0 let Foundry look up every contract that is not in the project at sourcify.dev. So that service could see which addresses you were looking at, although the app says that it uses the network for other things only. This lookup is switched off now.

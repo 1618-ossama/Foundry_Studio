@@ -113,6 +113,8 @@ Code intelligence comes from `forge lsp`, which reads unsaved text and never run
 
 **Tests from their line.** In a `.t.sol` file two marks stand beside each test: one runs it and then shows whether it passed, or passed without testing anything; the other debugs it. The mark beside the contract runs all of its tests. `Ctrl+Enter` and `Ctrl+Shift+Enter` do the same for the test the cursor is in. Tests that a contract only inherits, and `check_` functions, have no marks.
 
+**While you audit.** Once the project has an [audit](#audit), `Alt+R` marks the function at the cursor as read, `Alt+N` writes a note at its line, and `Alt+Q` a question. A green bar stands beside what you have read, an orange one beside what has changed since. A mark at a line opens what is written there.
+
 **Run tests**, in the toolbar of a `.t.sol` file, saves the file, runs its tests and shows them in [Tests](#tests). What you set under *Conditions* there applies, the filters do not. An error in another test file does not stop it. With *Build on save*, the build comes after the tests.
 
 **Leaving the editor by keyboard.** `Tab` indents. Press `Escape` first, and it goes on to the next control. `Ctrl+M` switches it over until you press that again.
@@ -450,6 +452,10 @@ Coverage tells you which lines ran; mutation testing tells you whether anything 
 
 A **missed** change is one that every test still passes with. It is shown at its line, with a hint at the missing test. Common causes: the boundary of a comparison is never tested, the result is never read, or only one call is made from a zero starting value. Some missed changes are harmless because the contract behaves the same.
 
+**Compile with Solar** uses the compiler that comes with Foundry from version 1.10 on. It is experimental, and runs took a quarter to a third of the time in trials, with the same changes missed. Solidity's own compiler stays the usual choice; *Check with the project's compiler* repeats the run with it. Fuzz tests catch some changes only by chance, so two runs can differ by one or two with either.
+
+**Only what has changed since…** appears if the [audit](#audit) keeps an earlier version of the code. Forge still changes the whole file, but only the functions that are new or different count and are shown.
+
 **Mark as equivalent** says so for one change, and takes it out of the score. The mark is kept for this project, also when the function moves, and is dropped once anything in the function changes.
 
 ```sh
@@ -501,15 +507,25 @@ Decisions are kept in the project's audit, so they are still there after the nex
 
 ### Audit
 
-An audit of the open project, from scope to report. It is kept in `audit/audit.json`, as text. Whoever gets the project gets the audit, unless you leave that folder out.
+An audit of the open project, from scope to report. It is kept in `audit/audit.json`, as text. Whoever gets the project gets the audit, unless you leave that folder out. Version 0.1.0 of the app refuses a file with notes, marks or a commit in it, because it would lose them.
 
-1. **Scope**: choose contracts, and see their size, coverage and how many functions are open to anyone.
+1. **Scope**: choose contracts, and see their size, coverage and how many functions are open to anyone. *Version under review* names the commit; the app reads it from Git's files and tells you when another one is checked out.
 2. **Attack surface**: for every function that can be called, who may call it, what it writes, whom it calls, and on whose answers it relies, such as a price oracle's. It is read from the code, following modifiers, internal calls, overrides, libraries, and helpers that answer yes or no, such as `_isAuthorized(onBehalf)`. *Caller checked* means that a condition lets only certain callers in. Whether it is the right condition is for you to judge. Of assembly, only calls and storage writes are seen.
-3. **Checklist**: fourteen topics with questions, the findings of scanners and the functions worth reading for each. That nothing is listed does not mean that nothing is wrong.
-4. **Findings**: severity from impact and likelihood, and a **proof**: a Forge test that shows the flaw. An exploit test *passes* while the flaw exists; a test of a rule *fails*. After a fix, run it again, and read why it changed: it should be because the attack is stopped. *Add to audit* in *Security* and *Tests* starts a finding. For a property that a fuzzer broke, and for a failing fuzz or invariant test, it also writes the proof to `test/audit/`: a test that repeats the calls that failed. A file that is there already is never overwritten. *Write a new test* can start from the set-up of one of your test contracts. Below yours stands what scanners report about the scope and nobody has decided on; take each up, or say that it is not a flaw. A scan in *Security* counts here, too, Slither's included. What you have set aside or accepted comes up again when its function has changed, also if you noted it by hand.
-5. **Report**: Markdown or a single HTML page, with the SHA-256 hash of every file, so that it is clear which version was reviewed, with the code of each proof, the versions of the tools and the compiler's settings, and with what is still missing, such as findings of scanners that nobody has decided on. Remote URLs, known keys and your home folder are left out of the saved files.
+3. **Reading**: every function, modifier and declaration in scope, and whether you have read it, with your notes and questions. Mark and write in the [editor](#editor) or here. All of it goes along with the code when it moves. When a function changes, its mark no longer counts, and its notes ask whether they still hold. Comments do not count as a change. A note can become a finding.
+4. **Checklist**: fourteen topics with questions, the findings of scanners and the functions worth reading for each. That nothing is listed does not mean that nothing is wrong.
+5. **Findings**: severity from impact and likelihood, and a **proof**: a Forge test that shows the flaw. An exploit test *passes* while the flaw exists; a test of a rule *fails*. After a fix, run it again, and read why it changed: it should be because the attack is stopped. *Add to audit* in *Security* and *Tests* starts a finding. For a property that a fuzzer broke, and for a failing fuzz or invariant test, it also writes the proof to `test/audit/`: a test that repeats the calls that failed. A file that is there already is never overwritten. *Write a new test* can start from the set-up of one of your test contracts. Below yours stands what scanners report about the scope and nobody has decided on; take each up, or say that it is not a flaw. A scan in *Security* counts here, too, Slither's included. What you have set aside or accepted comes up again when its function has changed, also if you noted it by hand.
+6. **Changes**: what is different from an earlier version, see below.
+7. **Report**: Markdown or a single HTML page, with the SHA-256 hash of every file, so that it is clear which version was reviewed, with the code of each proof, the versions of the tools and the compiler's settings, and with what is still missing, such as findings of scanners that nobody has decided on. Remote URLs, known keys and your home folder are left out of the saved files.
 
 A finding marked as fixed is not taken at its word. If its proof still works, or the code has changed since, it says so here and in the report.
+
+**After a change.** Under *Changes*, keep the code as it is, for example when you hand over your findings. Or take an earlier version from a folder. The app keeps that copy in `audit/baseline.json` and compares with it, so no Git is needed.
+
+- *Code* lists each function, modifier and declaration that is changed, new, gone or moved, with the lines that differ, the functions from outside that run it, and the findings about it. Code is known again under another name or in another file. *No finding is about it* is worth a look: a fix should not change more than it says.
+- *Storage and interface* shows which variables have another place or type, which breaks the upgrade of a proxy, and which functions, events and errors came or went. This comes from the compiler, so it is missing for a version from a folder.
+- *Proofs* runs the tests of all findings at once against the code as it is now, and shows what each said before and says now.
+
+All of this goes into the report. It also names what is left: questions without an answer, functions that you have not read in this version, and changes that no finding is about.
 
 ## Bitcoin
 
@@ -800,6 +816,7 @@ In the app, this page has a table of every instruction with its stack items and 
 | `Ctrl+S` | Save the file in the editor |
 | `Alt+←`, `Alt+→` | Editor: back and forward through the places you were at |
 | `Ctrl+Enter`, `Ctrl+Shift+Enter` | Editor: run or debug the test at the cursor |
+| `Alt+R`, `Alt+N`, `Alt+Q` | Editor, with an audit: mark the function as read, write a note, write a question |
 | `Ctrl+M` | Editor: `Tab` leaves it, or indents again |
 | `Ctrl+Shift+C`, `Ctrl+Shift+V` | Copy, paste in terminals |
 | `F10`, `F11`, `Shift+F11` | Debugger: next line, into, out. With `Ctrl`, backwards |
